@@ -4,7 +4,6 @@ import {
   generateCalendar,
   getEventMemberId,
   getEventsForMonth,
-  getJSTNow,
   getJSTWallClockParts,
   jstMidnight,
   type CalendarDay,
@@ -16,9 +15,8 @@ import {
   interpolate,
   t,
 } from '../utils/i18n'
-import { EventActionModal } from './EventActionModal'
+import type { EventPreview } from './EventActionModal'
 import {
-  buildEventModalDateLabel,
   buildEventTitlePair,
   getEventVisualMeta,
 } from '../utils/eventVisuals'
@@ -28,6 +26,8 @@ type RightSidebarProps = {
   uiLang: UiLang
   onSelectEvent: (event: VspoEvent) => void
   currentEvent: VspoEvent
+  nowTime: number
+  onPreview: (preview: EventPreview) => void
 }
 
 type ViewMode = 'month' | 'year'
@@ -138,17 +138,21 @@ export function RightSidebar({
   uiLang,
   onSelectEvent,
   currentEvent,
+  nowTime,
+  onPreview,
 }: RightSidebarProps) {
   const [currentDate, setCurrentDate] = useState(() => {
-    const p = getJSTWallClockParts(getJSTNow())
+    const p = getJSTWallClockParts(new Date(nowTime))
     return jstMidnight(p.year, p.monthIndex, 1)
   })
   const [viewMode, setViewMode] = useState<ViewMode>('month')
-  const [previewEvent, setPreviewEvent] = useState<VspoEvent | null>(null)
 
   const { year, monthIndex: month } = getJSTWallClockParts(currentDate)
 
-  const calendar = useMemo(() => generateCalendar(year, month), [year, month])
+  const calendar = useMemo(() => generateCalendar(year, month, new Date(nowTime)), [year, month, nowTime])
+  const openPreview = (event: VspoEvent) => {
+    onPreview({ event })
+  }
   const monthEvents = useMemo(
     () => getEventsForMonth(year, month),
     [year, month],
@@ -406,15 +410,16 @@ export function RightSidebar({
                       onClick={() => {
                         if (evs.length > 0) {
                           onSelectEvent(evs[0]!)
-                          setPreviewEvent(evs[0]!)
+                          openPreview(evs[0]!)
                         }
                       }}
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return
                         if (!hasEvents) return
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
                           onSelectEvent(evs[0]!)
-                          setPreviewEvent(evs[0]!)
+                          openPreview(evs[0]!)
                         }
                       }}
                       className={`group relative min-h-0 min-w-0 rounded-md border border-slate-700/50 shadow-sm outline-none transition-colors duration-200 hover:bg-slate-800/90 hover:border-cyan-500 ${
@@ -452,7 +457,7 @@ export function RightSidebar({
                                   event={evs[0]!}
                                   uiLang={uiLang}
                                   onSelectEvent={onSelectEvent}
-                                  onPreviewEvent={setPreviewEvent}
+                                  onPreviewEvent={openPreview}
                                   sizeClass="h-8 w-8"
                                 />
                               </div>
@@ -466,7 +471,7 @@ export function RightSidebar({
                                     event={event}
                                     uiLang={uiLang}
                                     onSelectEvent={onSelectEvent}
-                                    onPreviewEvent={setPreviewEvent}
+                                    onPreviewEvent={openPreview}
                                     sizeClass="h-8 w-8"
                                   />
                                 ))}
@@ -480,7 +485,7 @@ export function RightSidebar({
                                     event={evs[0]!}
                                     uiLang={uiLang}
                                     onSelectEvent={onSelectEvent}
-                                    onPreviewEvent={setPreviewEvent}
+                                    onPreviewEvent={openPreview}
                                     sizeClass="h-8 w-8"
                                   />
                                 </div>
@@ -503,7 +508,7 @@ export function RightSidebar({
                                         event={event}
                                         uiLang={uiLang}
                                         onSelectEvent={onSelectEvent}
-                                        onPreviewEvent={setPreviewEvent}
+                                        onPreviewEvent={openPreview}
                                         sizeClass="h-7 w-7"
                                       />
                                     ))}
@@ -615,15 +620,6 @@ export function RightSidebar({
         )}
       </div>
       </aside>
-      <EventActionModal
-        isOpen={previewEvent !== null}
-        onClose={() => setPreviewEvent(null)}
-        icon={previewEvent ? getEventVisualMeta(previewEvent.type).icon : '📌'}
-        typeLabel={previewEvent ? getEventVisualMeta(previewEvent.type).shortLabel : '活動'}
-        imageUrl={previewEvent?.member.image_url}
-        title={previewEvent ? buildEventTitlePair(previewEvent, uiLang).fullTitle : ''}
-        dateLabel={previewEvent ? buildEventModalDateLabel(previewEvent, uiLang) : ''}
-      />
     </>
   )
 }

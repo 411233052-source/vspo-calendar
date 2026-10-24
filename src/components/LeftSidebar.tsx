@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import streamsData from '../data/vspo_streams.json'
+import { normalizeMemberId, streams, type StreamRecord } from '../utils/streams'
 import {
-  getJSTNow,
   getJSTWallClockParts,
   jstMidnight,
   type VspoEvent,
@@ -14,24 +13,16 @@ function streamArchiveDate(ymd: string): Date {
 }
 import type { UiLang } from '../utils/i18n'
 import { getMemberName, interpolate, t } from '../utils/i18n'
-import { EventActionModal } from './EventActionModal'
+import type { EventPreview } from './EventActionModal'
 import { getEventVisualMeta } from '../utils/eventVisuals'
-
-type StreamRecord = {
-  member_id: string
-  type: VspoEvent['type']
-  date: string // YYYY-MM-DD
-  video_id: string
-  title: string
-  /** 自訂縮圖（優先於 YouTube 預設圖） */
-  live_thumbnail?: string
-}
 
 type LeftSidebarProps = {
   isOpen: boolean
   currentEvent: VspoEvent
   uiLang: UiLang
   onPlayClickSound: () => void
+  nowTime: number
+  onPreview: (preview: EventPreview) => void
 }
 
 type GroupedYearEvents = {
@@ -51,14 +42,13 @@ type ArchiveEvent = VspoEvent & {
 }
 
 function formatDate(date: Date): string {
-  const year = date.getFullYear()
-  const month = date.getMonth() + 1
-  const day = date.getDate()
+  const { year, monthIndex, day } = getJSTWallClockParts(date)
+  const month = monthIndex + 1
   return `${year}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
 }
 
 function formatMonthLabel(date: Date): string {
-  return `${date.getMonth() + 1}月`
+  return `${getJSTWallClockParts(date).monthIndex + 1}月`
 }
 
 function normalizeSecureThumbUrl(url: string): string {
@@ -71,46 +61,32 @@ function resolveStreamThumbnailUrl(stream: StreamRecord): string {
   return `https://img.youtube.com/vi/${stream.video_id}/mqdefault.jpg`
 }
 
-/**
- * Normalize member IDs between sources.
- * `vspo_members.json` and `vspo_streams.json` currently contain a few legacy mismatches.
- */
-function normalizeMemberIdForCompare(rawId: string): string {
-  const id = rawId.trim().toLowerCase()
-  if (id === 'met') return 'meto'
-  if (id === 'yuuhi') return 'yuhi'
-  return id
-}
-
 export function LeftSidebar({
   isOpen,
   currentEvent,
   uiLang,
   onPlayClickSound,
+  nowTime,
+  onPreview,
 }: LeftSidebarProps) {
-  const [expandedYears, setExpandedYears] = useState<number[]>(() => [
-    getJSTWallClockParts(getJSTNow()).year,
-  ])
+  const [expandedYears, setExpandedYears] = useState<number[] | null>(null)
   const [featuredEvent, setFeaturedEvent] = useState<ArchiveEvent | null>(null)
-  const [actionEvent, setActionEvent] = useState<ArchiveEvent | null>(null)
   const currentMember = currentEvent.member
   const selectedMemberId = currentMember.id
-  const normalizedSelectedMemberId = normalizeMemberIdForCompare(selectedMemberId)
+  const normalizedSelectedMemberId = normalizeMemberId(selectedMemberId)
   const tr = (key: string) => t(uiLang, key)
   const memberLabel = getMemberName(currentMember, uiLang)
 
   const archiveEvents = useMemo<ArchiveEvent[]>(() => {
-    const nowInstant = getJSTNow()
-    return (streamsData as StreamRecord[])
+    return streams
       .filter(
         (stream) =>
-          normalizeMemberIdForCompare(stream.member_id) ===
-          normalizedSelectedMemberId,
+          stream.member_id === normalizedSelectedMemberId,
       )
       .filter((stream) => Boolean(stream.video_id))
       .filter((stream) => {
         const date = streamArchiveDate(stream.date)
-        return date.getTime() < nowInstant.getTime()
+        return date.getTime() < nowTime
       })
       .map((stream) => ({
         type: stream.type,
@@ -123,19 +99,7 @@ export function LeftSidebar({
       .sort(
       (a, b) => b.date.getTime() - a.date.getTime(),
     )
-  }, [currentMember, normalizedSelectedMemberId, selectedMemberId])
-
-  useEffect(() => {
-    const matchedStreams = (streamsData as StreamRecord[]).filter(
-      (stream) =>
-        normalizeMemberIdForCompare(stream.member_id) ===
-        normalizedSelectedMemberId,
-    ).length
-    console.log('[LeftSidebar] selected member id:', selectedMemberId, {
-      normalizedSelectedMemberId,
-      matchedStreams,
-    })
-  }, [normalizedSelectedMemberId, selectedMemberId])
+  }, [currentMember, normalizedSelectedMemberId, selectedMemberId, nowTime])
 
   const filteredEvents = useMemo(() => {
     if (currentEvent.type === 'anniversary') {
@@ -168,26 +132,25 @@ export function LeftSidebar({
     return filteredEvents[0]
   }, [filteredEvents, featuredEvent])
 
-  const visibleExpandedYears = useMemo(() => {
-    if (groupedPastEvents.length === 0) return []
-    const yearSet = new Set(groupedPastEvents.map((group) => group.year))
-    const kept = expandedYears.filter((year) => yearSet.has(year))
-    if (kept.length > 0) return kept
-    return [groupedPastEvents[0].year]
-  }, [expandedYears, groupedPastEvents])
+  // null means the user has not chosen yet; [] explicitly means all collapsed.
+  const visibleExpandedYears = expandedYears ??
+    (groupedPastEvents[0] ? [groupedPastEvents[0].year] : [])
 
   function toggleYear(year: number) {
-    setExpandedYears((prev) =>
-      prev.includes(year) ? prev.filter((y) => y !== year) : [...prev, year],
-    )
+    setExpandedYears(visibleExpandedYears.includes(year)
+      ? visibleExpandedYears.filter((y) => y !== year)
+      : [...visibleExpandedYears, year])
+  }
+
+  function openAction(event: ArchiveEvent) {
+    onPreview({ event, video: { id: event.stream.video_id, title: event.stream.title } })
   }
 
   const groupedByMonth = (events: ArchiveEvent[]): GroupedMonthEvents[] => {
     const monthMap = new Map<string, ArchiveEvent[]>()
     events.forEach((event) => {
-      const key = `${event.date.getFullYear()}-${String(
-        event.date.getMonth() + 1,
-      ).padStart(2, '0')}`
+      const { year, monthIndex } = getJSTWallClockParts(event.date)
+      const key = `${year}-${String(monthIndex + 1).padStart(2, '0')}`
       if (!monthMap.has(key)) monthMap.set(key, [])
       monthMap.get(key)!.push(event)
     })
@@ -237,7 +200,7 @@ export function LeftSidebar({
                       type="button"
                       onClick={() => {
                         onPlayClickSound()
-                        setActionEvent(resolvedFeaturedEvent)
+                        openAction(resolvedFeaturedEvent)
                       }}
                       className="w-full text-left group"
                     >
@@ -322,7 +285,7 @@ export function LeftSidebar({
                                     onClick={() => {
                                       onPlayClickSound()
                                       setFeaturedEvent(event)
-                                      setActionEvent(event)
+                                      openAction(event)
                                     }}
                                     className={`group w-full text-left flex gap-3 rounded-lg p-2.5 hover:bg-slate-800/80 cursor-pointer transition-colors ${
                                       isActive
@@ -378,15 +341,6 @@ export function LeftSidebar({
           </div>
         </motion.aside>
       ) : null}
-      <EventActionModal
-        isOpen={actionEvent !== null}
-        onClose={() => setActionEvent(null)}
-        icon={actionEvent ? getEventVisualMeta(actionEvent.type).icon : '📌'}
-        typeLabel={actionEvent ? getEventVisualMeta(actionEvent.type).shortLabel : '活動'}
-        imageUrl={actionEvent?.member.image_url}
-        title={actionEvent?.stream.title ?? ''}
-        dateLabel={actionEvent ? formatDate(actionEvent.date) : ''}
-      />
     </AnimatePresence>
   )
 }

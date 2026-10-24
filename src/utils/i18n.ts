@@ -1,9 +1,12 @@
 import type { VspoMember } from './dateUtils'
+import { getJSTWallClockParts } from './dateUtils'
 
 export type UiLang = 'jp' | 'en' | 'zh'
 
 const STRINGS: Record<UiLang, Record<string, string>> = {
   jp: {
+    'video.watchYouTube': 'YouTube で見る',
+    'quiz.unavailable': '問題を読み込めません。データを確認して再試行してください。',
     'countdown.remaining': '残り',
     'countdown.days': '日',
     'countdown.hours': '時間',
@@ -120,6 +123,8 @@ const STRINGS: Record<UiLang, Record<string, string>> = {
     'quiz.progress': '第 {n} 問',
   },
   en: {
+    'video.watchYouTube': 'Watch on YouTube',
+    'quiz.unavailable': 'No playable question is available. Check the quiz data and try again.',
     'countdown.remaining': 'Remaining',
     'countdown.days': 'Days',
     'countdown.hours': 'Hours',
@@ -237,6 +242,8 @@ const STRINGS: Record<UiLang, Record<string, string>> = {
     'quiz.progress': 'Question {n}',
   },
   zh: {
+    'video.watchYouTube': '在 YouTube 播放',
+    'quiz.unavailable': '目前沒有可用題目，請檢查題庫後重試。',
     'countdown.remaining': '剩餘',
     'countdown.days': '天',
     'countdown.hours': '時',
@@ -427,37 +434,16 @@ export function formatEventTitle(
   return `${memberName} ${n}周年記念`
 }
 
-export function formatMonthHeading(
-  date: Date,
-  now: Date,
-  lang: UiLang,
-): string {
-  const y = date.getFullYear()
-  const m = date.getMonth()
-  const ny = now.getFullYear()
-  const nm = now.getMonth()
-  if (y === ny && m === nm) return t(lang, 'eventModal.monthThis')
-  const next =
-    nm === 11 ? new Date(ny + 1, 0, 1) : new Date(ny, nm + 1, 1)
-  if (y === next.getFullYear() && m === next.getMonth()) {
-    return t(lang, 'eventModal.monthNext')
-  }
-  if (lang === 'en') {
-    return date.toLocaleString('en-US', { month: 'long', year: 'numeric' })
-  }
-  return `${y}年${m + 1}月`
-}
-
 export function formatEventListDate(date: Date, lang: UiLang): string {
   if (lang === 'en') {
     return date.toLocaleDateString('en-US', {
+      timeZone: 'Asia/Tokyo',
       month: 'short',
       day: 'numeric',
     })
   }
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-  return `${month}月${day}日`
+  const { monthIndex, day } = getJSTWallClockParts(date)
+  return `${monthIndex + 1}月${day}日`
 }
 
 export function formatTimelineDebutShort(

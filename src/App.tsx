@@ -16,6 +16,7 @@ import { EventModal } from './components/EventModal'
 import { LeftSidebar } from './components/LeftSidebar'
 import { RightSidebar } from './components/RightSidebar'
 import { AboutModal } from './components/AboutModal'
+import { EventActionModal, type EventPreview } from './components/EventActionModal'
 
 const TimelineModal = lazy(async () => {
   const m = await import('./components/TimelineModal')
@@ -26,13 +27,11 @@ const QuizModal = lazy(async () => {
   return { default: m.QuizModal }
 })
 import {
-  findIndexOfEarliestEventForMember,
   getAllUpcomingEvents,
   getEventMemberId,
   getYearTimelinePercent,
-  getJSTNow,
+  getJSTWallClockParts,
   resolveEventToNextOccurrence,
-  sortEventsChronologically,
   type VspoEvent,
 } from './utils/dateUtils'
 import {
@@ -68,6 +67,14 @@ function readInitialUiLang(): UiLang {
   }
 }
 
+function readNeedsWelcome(): boolean {
+  try {
+    return !localStorage.getItem(WELCOME_SEEN_KEY)
+  } catch {
+    return true
+  }
+}
+
 function eventVisualKey(e: VspoEvent) {
   return `${getEventMemberId(e)}-${e.date.getTime()}-${e.type}-${e.years ?? ''}`
 }
@@ -78,12 +85,11 @@ function normalizeSecureImageUrl(url: string): string {
 
 function fireCountdownCelebration(
   memberColor: string,
-  onCelebrateSound: () => void,
 ) {
   const duration = 3000
   const end = Date.now() + duration
   const colors = ['#ba55d3', '#ff69b4', '#87cefa', memberColor]
-  onCelebrateSound()
+  let frameId = 0
 
   ;(function frame() {
     confetti({
@@ -101,9 +107,10 @@ function fireCountdownCelebration(
       colors,
     })
     if (Date.now() < end) {
-      window.requestAnimationFrame(frame)
+      frameId = window.requestAnimationFrame(frame)
     }
   })()
+  return () => window.cancelAnimationFrame(frameId)
 }
 
 function EventTitleAvatar({
@@ -144,17 +151,20 @@ function EventTitleAvatar({
 }
 
 function App() {
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
+  const [nowTime, setNowTime] = useState(Date.now)
   const [isLeftOpen, setIsLeftOpen] = useState(false)
   const [isRightOpen, setIsRightOpen] = useState(false)
   const [isEventModalOpen, setIsEventModalOpen] = useState(false)
   const [isTimelineOpen, setIsTimelineOpen] = useState(false)
   const [isQuizOpen, setIsQuizOpen] = useState(false)
-  const [isAboutOpen, setIsAboutOpen] = useState(false)
-  const [aboutIsFirstVisit, setAboutIsFirstVisit] = useState(false)
+  const [quizSessionId, setQuizSessionId] = useState(0)
+  const [hasOpenedTimeline, setHasOpenedTimeline] = useState(false)
+  const [preview, setPreview] = useState<EventPreview | null>(null)
+  const [needsWelcome] = useState(readNeedsWelcome)
+  const [isAboutOpen, setIsAboutOpen] = useState(needsWelcome)
+  const [aboutIsFirstVisit, setAboutIsFirstVisit] = useState(needsWelcome)
   const [timeFormat, setTimeFormat] = useState<'dhms' | 'mwdh'>('dhms')
-  const [currentIndex, setCurrentIndex] = useState(0)
+  const [selectedEventKey, setSelectedEventKey] = useState<string | null>(null)
   const [isSlideshowActive, setIsSlideshowActive] = useState(false)
   /** 手動左右切時遞增，強制重設スライド計時器，避免與自動切換衝突 */
   const [slideshowRescheduleTick, setSlideshowRescheduleTick] = useState(0)
@@ -162,38 +172,29 @@ function App() {
   const [uiLang, setUiLang] = useState<UiLang>(() => readInitialUiLang())
   const [soundEnabled, setSoundEnabled] = useState(false)
   const [vfxEnabled, setVfxEnabled] = useState(true)
-  const [hasCelebrated, setHasCelebrated] = useState(false)
   /** 生日用 -new 立繪載入失敗時降級為預設立繪 */
-  const [imageError, setImageError] = useState(false)
-  const prevRemainingMsRef = useRef<number | null>(null)
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null)
   const settingsPanelRef = useRef<HTMLDivElement>(null)
-  const pendingWelcomeAckRef = useRef(false)
+  const pendingWelcomeAckRef = useRef(needsWelcome)
 
   const events = useMemo(() => {
-    const now = getJSTNow()
-    return sortEventsChronologically(getAllUpcomingEvents(now))
-  }, [tick])
+    return getAllUpcomingEvents(new Date(nowTime))
+  }, [nowTime])
+
+  // Preserve an event across sorting changes; expired selections return to the next event.
+  const currentIndex = Math.max(0, events.findIndex((event) => eventVisualKey(event) === selectedEventKey))
 
   const currentEvent: VspoEvent | null =
     events.length > 0 ? events[currentIndex]! : null
-
-  useEffect(() => {
-    setImageError(false)
-  }, [
-    selectedMemberId,
-    currentEvent?.type,
-    currentEvent?.date.getTime(),
-    currentEvent ? getEventMemberId(currentEvent) : '',
-  ])
 
   const tachieSrc = useMemo(() => {
     if (!currentEvent) return null
     const id = getEventMemberId(currentEvent)
     const base = resolveMemberTachieUrl(id)
     const fresh = resolveMemberTachieNewUrl(id)
-    if (currentEvent.type === 'birthday' && !imageError && fresh) return fresh
+    if (currentEvent.type === 'birthday' && fresh && fresh !== failedImageUrl) return fresh
     return base ?? null
-  }, [currentEvent, imageError])
+  }, [currentEvent, failedImageUrl])
 
   const showTachieLayer = useMemo(() => {
     if (!currentEvent) return false
@@ -204,39 +205,14 @@ function App() {
     return Boolean(base)
   }, [currentEvent])
 
-  const eventsLengthRef = useRef(events.length)
-  const eventsRef = useRef(events)
-  const selectedMemberIdRef = useRef(selectedMemberId)
-
-  const slideshowTimeoutRef = useRef<ReturnType<typeof window.setTimeout> | null>(
-    null,
-  )
-
   const timelinePercent = useMemo(
     () => (currentEvent ? getYearTimelinePercent(currentEvent.date) : 0),
     [currentEvent],
   )
 
   const pauseSlideshowForModal =
-    isEventModalOpen || isTimelineOpen || isQuizOpen || isAboutOpen
-
-  const pauseSlideshowForModalRef = useRef(pauseSlideshowForModal)
-
-  useEffect(() => {
-    eventsLengthRef.current = events.length
-  }, [events.length])
-
-  useEffect(() => {
-    eventsRef.current = events
-  }, [events])
-
-  useEffect(() => {
-    selectedMemberIdRef.current = selectedMemberId
-  }, [selectedMemberId])
-
-  useEffect(() => {
-    pauseSlideshowForModalRef.current = pauseSlideshowForModal
-  }, [pauseSlideshowForModal])
+    isEventModalOpen || isTimelineOpen || isQuizOpen || isAboutOpen ||
+    preview !== null
 
   const resetSlideshowDelay = useCallback(() => {
     setSlideshowRescheduleTick((t) => t + 1)
@@ -255,19 +231,13 @@ function App() {
   const handleEventModalSelect = useCallback(
     (event: VspoEvent) => {
       click()
-      setSelectedMemberId(null)
-      const resolved = resolveEventToNextOccurrence(event, getJSTNow())
-      const idx = events.findIndex(
-        (e) =>
-          e.type === resolved.type &&
-          getEventMemberId(e) === getEventMemberId(resolved) &&
-          e.date.getTime() === resolved.date.getTime(),
-      )
-      if (idx >= 0) setCurrentIndex(idx)
+      const time = Date.now()
+      setNowTime(time)
+      setSelectedEventKey(eventVisualKey(resolveEventToNextOccurrence(event, new Date(time))))
       setIsEventModalOpen(false)
       resetSlideshowDelay()
     },
-    [click, events, resetSlideshowDelay],
+    [click, resetSlideshowDelay],
   )
 
   const handleEventModalClose = useCallback(() => {
@@ -298,35 +268,15 @@ function App() {
     }
   }, [click])
 
-  useEffect(() => {
-    try {
-      if (!localStorage.getItem(WELCOME_SEEN_KEY)) {
-        pendingWelcomeAckRef.current = true
-        setAboutIsFirstVisit(true)
-        setIsAboutOpen(true)
-      }
-    } catch {
-      pendingWelcomeAckRef.current = true
-      setAboutIsFirstVisit(true)
-      setIsAboutOpen(true)
-    }
-  }, [])
-
   const handleRightSidebarSelect = useCallback(
     (event: VspoEvent) => {
       click()
-      setSelectedMemberId(null)
-      const resolved = resolveEventToNextOccurrence(event, getJSTNow())
-      const idx = events.findIndex(
-        (e) =>
-          e.type === resolved.type &&
-          getEventMemberId(e) === getEventMemberId(resolved) &&
-          e.date.getTime() === resolved.date.getTime(),
-      )
-      if (idx >= 0) setCurrentIndex(idx)
+      const time = Date.now()
+      setNowTime(time)
+      setSelectedEventKey(eventVisualKey(resolveEventToNextOccurrence(event, new Date(time))))
       resetSlideshowDelay()
     },
-    [click, events, resetSlideshowDelay],
+    [click, resetSlideshowDelay],
   )
 
   const tr = (key: string) => t(uiLang, key)
@@ -343,146 +293,75 @@ function App() {
     return () => document.removeEventListener('mousedown', onPointerDown)
   }, [settingsOpen])
 
-  // Re-evaluate periodically so when the countdown hits 0 it will roll to the next member.
-  // Only update when selectedMemberId is null (auto mode)
+  const targetTime = currentEvent?.date.getTime() ?? 0
+  const currentEventKey = currentEvent ? eventVisualKey(currentEvent) : ''
+  const celebrationColor = currentEvent?.member.themeColor ?? '#64748b'
+  const countdownRef = useRef({ targetTime: 0, previous: 0, done: true, color: '' })
+
   useEffect(() => {
-    if (selectedMemberId === null) {
-      const id = window.setInterval(() => {
-        setTick((prev) => prev + 1)
-      }, 60_000)
-      return () => window.clearInterval(id)
+    const remaining = targetTime - Date.now()
+    countdownRef.current = {
+      targetTime, previous: remaining, done: remaining <= 0, color: celebrationColor,
     }
-  }, [selectedMemberId])
+  }, [targetTime, currentEventKey, celebrationColor])
 
   useEffect(() => {
-    if (events.length === 0) return
-    setCurrentIndex((i) => Math.min(i, events.length - 1))
-  }, [events.length])
-
-  useEffect(() => {
-    if (!selectedMemberId || events.length === 0) return
-    const idx = findIndexOfEarliestEventForMember(events, selectedMemberId)
-    if (idx >= 0) setCurrentIndex(idx)
-  }, [selectedMemberId, events])
-
-  useEffect(() => {
-    if (!currentEvent) return
-    const remainingMs = currentEvent.date.getTime() - getJSTNow().getTime()
-    prevRemainingMsRef.current = remainingMs
-    // Switching to an already-expired event should never trigger celebration.
-    if (remainingMs <= 0) {
-      setHasCelebrated(true)
-      return
-    }
-    setHasCelebrated(false)
-  }, [currentEvent?.date.getTime(), currentEvent?.type, currentEvent?.member.id])
-
-  useEffect(() => {
-    if (!currentEvent || hasCelebrated) return
-    const windowMs = 2000
-
-    const intervalId = window.setInterval(() => {
-      const remainingMs = currentEvent.date.getTime() - getJSTNow().getTime()
-      const previous = prevRemainingMsRef.current
-
-      // Only fire on the precise crossing moment: >0 -> <=0, within tolerance window.
-      const crossedToZero =
-        previous !== null &&
-        previous > 0 &&
-        remainingMs <= 0 &&
-        remainingMs >= -windowMs
-
-      if (crossedToZero) {
-        if (vfxEnabled) {
-          fireCountdownCelebration(
-            currentEvent.member.themeColor,
-            () => playCelebrateSound(soundEnabled),
-          )
+    let cancelCelebration: (() => void) | undefined
+    const checkCountdown = (time: number) => {
+      const countdown = countdownRef.current
+      if (countdown.done) return
+      const remaining = countdown.targetTime - time
+      if (remaining <= 0) {
+        countdown.done = true
+        if (countdown.previous > 0 && remaining >= -2000) {
+          playCelebrateSound(soundEnabled)
+          if (vfxEnabled) cancelCelebration = fireCountdownCelebration(countdown.color)
         }
-        setHasCelebrated(true)
-        window.clearInterval(intervalId)
-        return
+        // Handle crossing before refreshing events, avoiding a midnight timer race.
+        setNowTime(time)
       }
+      countdown.previous = remaining
+    }
+    const refresh = () => {
+      const time = Date.now()
+      checkCountdown(time)
+      setNowTime(time)
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    const minuteId = window.setInterval(refresh, 60_000)
+    const countdownId = window.setInterval(() => checkCountdown(Date.now()), 250)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.clearInterval(minuteId)
+      window.clearInterval(countdownId)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      cancelCelebration?.()
+    }
+  }, [soundEnabled, vfxEnabled])
 
-      // If we've missed the zero-crossing window, lock it to prevent late playback.
-      if (remainingMs < -windowMs) {
-        setHasCelebrated(true)
-        window.clearInterval(intervalId)
-        return
-      }
-
-      prevRemainingMsRef.current = remainingMs
-    }, 250)
-
-    return () => window.clearInterval(intervalId)
-  }, [currentEvent, hasCelebrated, vfxEnabled])
-
-  // スライド：Modal 開啟時暫停；clearTimeout 後每輪重新 5–7s；手動／選人用 resetSlideshowDelay 重掛
   useEffect(() => {
-    const clearSlideshowTimer = () => {
-      if (slideshowTimeoutRef.current !== null) {
-        window.clearTimeout(slideshowTimeoutRef.current)
-        slideshowTimeoutRef.current = null
-      }
-    }
-
-    if (
-      !isSlideshowActive ||
-      events.length < 2 ||
-      pauseSlideshowForModal
-    ) {
-      clearSlideshowTimer()
-      return
-    }
-
-    const pickRandomOtherIndex = (prev: number) => {
-      const ev = eventsRef.current
-      const n = ev.length
-      const memberId = selectedMemberIdRef.current
-      const candidates: number[] = []
-      for (let i = 0; i < n; i++) {
-        if (i === prev) continue
-        if (memberId !== null && getEventMemberId(ev[i]!) !== memberId) continue
-        candidates.push(i)
-      }
-      if (candidates.length === 0) return prev
-      return candidates[Math.floor(Math.random() * candidates.length)]!
-    }
-
-    const scheduleNext = () => {
-      clearSlideshowTimer()
-      const delayMs = 5000 + Math.floor(Math.random() * 2000)
-      slideshowTimeoutRef.current = window.setTimeout(() => {
-        slideshowTimeoutRef.current = null
-        const n = eventsLengthRef.current
-        if (n < 2 || pauseSlideshowForModalRef.current) return
-        setCurrentIndex((prev) => pickRandomOtherIndex(prev))
-        scheduleNext()
-      }, delayMs)
-    }
-
-    scheduleNext()
-    return clearSlideshowTimer
-  }, [
-    isSlideshowActive,
-    events.length,
-    slideshowRescheduleTick,
-    pauseSlideshowForModal,
-  ])
+    if (!isSlideshowActive || events.length < 2 || pauseSlideshowForModal) return
+    const id = window.setTimeout(() => {
+      const offset = 1 + Math.floor(Math.random() * (events.length - 1))
+      const next = events[(currentIndex + offset) % events.length]!
+      setSelectedEventKey(eventVisualKey(next))
+    }, 5000 + Math.floor(Math.random() * 2000))
+    return () => window.clearTimeout(id)
+  }, [isSlideshowActive, events, currentIndex, slideshowRescheduleTick, pauseSlideshowForModal])
 
   const handlePrev = () => {
     if (events.length === 0) return
     click()
-    setSelectedMemberId(null)
-    setCurrentIndex((prev) => (prev - 1 + events.length) % events.length)
+    setSelectedEventKey(eventVisualKey(events[(currentIndex - 1 + events.length) % events.length]!))
     resetSlideshowDelay()
   }
 
   const handleNext = () => {
     if (events.length === 0) return
     click()
-    setSelectedMemberId(null)
-    setCurrentIndex((prev) => (prev + 1) % events.length)
+    setSelectedEventKey(eventVisualKey(events[(currentIndex + 1) % events.length]!))
     resetSlideshowDelay()
   }
 
@@ -564,6 +443,8 @@ function App() {
         >
           <div className="flex h-full w-full min-w-[320px] flex-col overflow-hidden">
             <LeftSidebar
+              nowTime={nowTime}
+              onPreview={setPreview}
               isOpen={isLeftOpen}
               currentEvent={currentEvent}
               uiLang={uiLang}
@@ -632,7 +513,7 @@ function App() {
           <AnimatePresence mode="wait">
             {showTachieLayer && tachieSrc ? (
               <motion.div
-                key={`${eventVisualKey(currentEvent)}-${tachieSrc}-${imageError}`}
+                key={`${eventVisualKey(currentEvent)}-${tachieSrc}`}
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
                 aria-hidden
                 initial={{ opacity: 0 }}
@@ -654,8 +535,10 @@ function App() {
                     fetchPriority="low"
                     className="member-tachie-mask absolute inset-0 h-full w-full object-contain object-center opacity-[0.25] select-none brightness-[1.15] contrast-110 drop-shadow-[0_0_15px_rgba(255,255,255,0.3)]"
                     onError={() => {
-                      if (currentEvent.type === 'birthday' && !imageError) {
-                        setImageError(true)
+                      // Only downgrade the birthday variant; a failed base image
+                      // must not make the failed variant eligible again.
+                      if (tachieSrc === resolveMemberTachieNewUrl(getEventMemberId(currentEvent))) {
+                        setFailedImageUrl(tachieSrc)
                       }
                     }}
                   />
@@ -823,7 +706,7 @@ function App() {
                 getMemberName(currentMember, uiLang),
                 'birthday',
                 uiLang,
-                { birthdayYear: currentEvent.date.getFullYear() },
+                { birthdayYear: getJSTWallClockParts(currentEvent.date).year },
               )
             ) : (
               formatEventTitle(
@@ -886,6 +769,7 @@ function App() {
             onClick={() => {
               click()
               setIsQuizOpen(true)
+              setQuizSessionId((id) => id + 1)
             }}
             className={`bg-indigo-600/20 border border-indigo-500/50 hover:bg-indigo-500/40 text-indigo-300 hover:text-white px-8 py-2.5 rounded-full backdrop-blur-md transition-all duration-300 shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_25px_rgba(99,102,241,0.6)] font-bold tracking-widest uppercase active:scale-95 ${immersiveHidden}`}
           >
@@ -910,6 +794,7 @@ function App() {
               onClick={() => {
                 click()
                 setIsTimelineOpen(true)
+                setHasOpenedTimeline(true)
               }}
               className="bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 hover:border-cyan-500/50 hover:text-cyan-100 shadow-lg hover:shadow-xl active:scale-95"
             >
@@ -948,6 +833,8 @@ function App() {
           </button>
           <div className="flex h-full w-full min-w-[320px] flex-col overflow-hidden">
             <RightSidebar
+              nowTime={nowTime}
+              onPreview={setPreview}
               isOpen={isRightOpen}
               uiLang={uiLang}
               currentEvent={currentEvent}
@@ -959,6 +846,8 @@ function App() {
 
       {/* Event Modal */}
       <EventModal
+        events={events}
+        nowTime={nowTime}
         isOpen={isEventModalOpen}
         onClose={handleEventModalClose}
         uiLang={uiLang}
@@ -967,16 +856,17 @@ function App() {
       />
 
       <Suspense fallback={null}>
-        <TimelineModal
+        {hasOpenedTimeline && <TimelineModal
           isOpen={isTimelineOpen}
           onClose={handleTimelineClose}
           uiLang={uiLang}
-        />
-        <QuizModal
+        />}
+        {quizSessionId > 0 && <QuizModal
+          key={quizSessionId}
           isOpen={isQuizOpen}
           onClose={handleQuizClose}
           uiLang={uiLang}
-        />
+        />}
       </Suspense>
 
       <AboutModal
@@ -984,6 +874,7 @@ function App() {
         onClose={handleAboutClose}
         isFirstVisit={aboutIsFirstVisit}
       />
+      <EventActionModal preview={preview} onClose={() => setPreview(null)} uiLang={uiLang} />
     </div>
   )
 }

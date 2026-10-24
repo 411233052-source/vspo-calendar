@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { Modal } from './Modal'
+import { motion } from 'framer-motion'
 import type { VspoEvent } from '../utils/dateUtils'
-import { getAllUpcomingEvents, getJSTNow, members } from '../utils/dateUtils'
+import { members } from '../utils/dateUtils'
 import type { UiLang } from '../utils/i18n'
 import { t } from '../utils/i18n'
 import {
@@ -10,7 +11,6 @@ import {
   getEventModalCardDomId,
   getEventModalCardKey,
   groupEventsByTimelineWindow,
-  passesTypeFilters,
 } from '../utils/eventModalUtils'
 import { EventCard } from './EventCard'
 import { EventFilterBar } from './EventFilterBar'
@@ -21,6 +21,8 @@ type EventModalProps = {
   onSelectEvent: (event: VspoEvent) => void
   uiLang: UiLang
   currentEvent: VspoEvent
+  events: VspoEvent[]
+  nowTime: number
 }
 
 function EventModalInner({
@@ -29,12 +31,12 @@ function EventModalInner({
   onSelectEvent,
   uiLang,
   currentEvent,
+  events,
+  nowTime,
 }: EventModalProps) {
   const [selectedGens, setSelectedGens] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedEventTypes, setSelectedEventTypes] = useState<
-    EventTypeFilter[]
-  >([])
+  const [selectedType, setSelectedType] = useState<'all' | EventTypeFilter>('all')
   const [sortAscending, setSortAscending] = useState(true)
   const [isGenDropdownOpen, setIsGenDropdownOpen] = useState(false)
   const genDropdownRef = useRef<HTMLDivElement>(null)
@@ -50,8 +52,7 @@ function EventModalInner({
   }, [])
 
   const filteredEvents = useMemo(() => {
-    const now = new Date()
-    let list: VspoEvent[] = getAllUpcomingEvents(now)
+    let list = events
 
     if (selectedGens.length > 0) {
       list = list.filter((event) =>
@@ -59,7 +60,7 @@ function EventModalInner({
       )
     }
 
-    list = list.filter((e) => passesTypeFilters(e, selectedEventTypes))
+    if (selectedType !== 'all') list = list.filter((event) => event.type === selectedType)
 
     const q = searchQuery.trim().toLowerCase()
     if (q) {
@@ -74,12 +75,12 @@ function EventModalInner({
     }
 
     return list
-  }, [selectedGens, selectedEventTypes, searchQuery, sortAscending, uiLang])
+  }, [events, selectedGens, selectedType, searchQuery, sortAscending, uiLang])
 
   const eventGroups = useMemo(() => {
-    const now = getJSTNow()
-    return groupEventsByTimelineWindow(filteredEvents, now, uiLang)
-  }, [filteredEvents, uiLang])
+    const groups = groupEventsByTimelineWindow(filteredEvents, new Date(nowTime), uiLang)
+    return sortAscending ? groups : [...groups].reverse()
+  }, [filteredEvents, nowTime, uiLang, sortAscending])
 
   const currentEventKey = getEventModalCardKey(currentEvent)
 
@@ -87,13 +88,6 @@ function EventModalInner({
     const el = document.getElementById(getEventModalCardDomId(currentEventKey))
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [currentEventKey])
-
-  const handleCardSelect = useCallback(
-    (event: VspoEvent) => {
-      onSelectEvent(event)
-    },
-    [onSelectEvent],
-  )
 
   const toggleGeneration = useCallback((gen: string) => {
     setSelectedGens((prev) =>
@@ -106,17 +100,6 @@ function EventModalInner({
       prev.length === allGenerations.length ? [] : [...allGenerations],
     )
   }, [allGenerations])
-
-  const handleTypeFilterChange = useCallback(
-    (val: 'all' | EventTypeFilter) => {
-      if (val === 'all') {
-        setSelectedEventTypes([])
-      } else {
-        setSelectedEventTypes([val])
-      }
-    },
-    [],
-  )
 
   const toggleSort = useCallback(() => {
     setSortAscending((v) => !v)
@@ -140,33 +123,17 @@ function EventModalInner({
   }, [isGenDropdownOpen])
 
   const tr = (key: string) => t(uiLang, key)
-  const selectedType =
-    selectedEventTypes.length === 0 ? 'all' : selectedEventTypes[0]
 
   return (
-    <AnimatePresence>
-      {isOpen ? (
-        <>
-          <motion.div
-            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-md"
-            onClick={onClose}
-            aria-hidden
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-          />
-
-          <div className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div
-              className="pointer-events-auto flex max-h-[85vh] w-11/12 max-w-6xl flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-900/95 text-white shadow-2xl backdrop-blur-md transition-all duration-300"
-              onClick={(e) => e.stopPropagation()}
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="event-modal-title"
-              initial={{ opacity: 0, y: 24 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 24 }}
-            >
+    <Modal isOpen={isOpen} onClose={onClose} label={tr('eventModal.title')}>
+      <div className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center p-4">
+        <motion.div
+          className="pointer-events-auto flex max-h-[85vh] w-11/12 max-w-6xl flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-900/95 text-white shadow-2xl backdrop-blur-md transition-all duration-300"
+          onClick={(e) => e.stopPropagation()}
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 24 }}
+        >
           <div className="relative z-[100] flex shrink-0 flex-col border-b border-white/10 bg-slate-900/95 backdrop-blur-sm">
             <div className="relative z-[50] flex shrink-0 items-center justify-between gap-3 px-4 pt-3 pb-2 md:px-6 md:pt-4 md:pb-3">
               <h2
@@ -212,7 +179,7 @@ function EventModalInner({
               onToggleGeneration={toggleGeneration}
               onToggleAllGenerations={toggleAllGenerations}
               selectedType={selectedType}
-              onTypeFilterChange={handleTypeFilterChange}
+              onTypeFilterChange={setSelectedType}
             />
           </div>
 
@@ -237,7 +204,7 @@ function EventModalInner({
                             key={eventKey}
                             event={event}
                             isCurrent={isCurrent}
-                            onSelect={handleCardSelect}
+                            onSelect={onSelectEvent}
                             uiLang={uiLang}
                             domId={getEventModalCardDomId(eventKey)}
                           />
@@ -251,9 +218,7 @@ function EventModalInner({
           </div>
         </motion.div>
       </div>
-        </>
-      ) : null}
-    </AnimatePresence>
+    </Modal>
   )
 }
 

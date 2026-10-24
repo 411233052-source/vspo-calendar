@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { getJSTNow, getJSTWallClockParts } from '../utils/dateUtils'
+import { calcRemainingDHMS, calcRemainingMWDH } from '../utils/countdown'
 import type { UiLang } from '../utils/i18n'
 import { t } from '../utils/i18n'
 
@@ -11,76 +11,6 @@ type CountdownDisplayProps = {
   format: TimeFormat
   className?: string
   uiLang: UiLang
-}
-
-type RemainingDHMS = {
-  days: number
-  hours: number
-  minutes: number
-  seconds: number
-}
-
-type RemainingMWDH = {
-  months: number
-  weeks: number
-  days: number
-  hours: number
-}
-
-function calcRemainingDHMS(targetDate: Date): RemainingDHMS {
-  const totalMs = Math.max(0, targetDate.getTime() - getJSTNow().getTime())
-  const totalSeconds = Math.floor(totalMs / 1000)
-
-  const days = Math.floor(totalSeconds / (60 * 60 * 24))
-  const hours = Math.floor((totalSeconds % (60 * 60 * 24)) / (60 * 60))
-  const minutes = Math.floor((totalSeconds % (60 * 60)) / 60)
-  const seconds = totalSeconds % 60
-
-  return { days, hours, minutes, seconds }
-}
-
-function calcRemainingMWDH(targetDate: Date): RemainingMWDH {
-  const n = getJSTWallClockParts(getJSTNow())
-  const t = getJSTWallClockParts(targetDate)
-  const now = new Date(n.year, n.monthIndex, n.day, n.hour, n.minute, n.second)
-  const targetCal = new Date(
-    t.year,
-    t.monthIndex,
-    t.day,
-    t.hour,
-    t.minute,
-    t.second,
-  )
-
-  // Calculate months (JST 暦に合わせた仮想ローカル日付で月差を算出)
-  let months = (targetCal.getFullYear() - now.getFullYear()) * 12
-  months += targetCal.getMonth() - now.getMonth()
-  if (targetCal.getDate() < now.getDate()) {
-    months--
-  }
-
-  // Calculate remaining days after months
-  const tempDate = new Date(now)
-  tempDate.setMonth(tempDate.getMonth() + months)
-  const remainingMs = targetDate.getTime() - tempDate.getTime()
-  const remainingDays = Math.floor(remainingMs / (1000 * 60 * 60 * 24))
-
-  const weeks = Math.floor(remainingDays / 7)
-  const days = remainingDays % 7
-
-  // Calculate hours
-  const tempDate2 = new Date(tempDate)
-  tempDate2.setDate(tempDate2.getDate() + remainingDays)
-  const remainingHours = Math.floor(
-    (targetDate.getTime() - tempDate2.getTime()) / (1000 * 60 * 60),
-  )
-
-  return {
-    months: Math.max(0, months),
-    weeks: Math.max(0, weeks),
-    days: Math.max(0, days),
-    hours: Math.max(0, remainingHours),
-  }
 }
 
 type FlipNumberProps = {
@@ -176,21 +106,26 @@ function CountdownDisplayInner({
   className,
   uiLang,
 }: CountdownDisplayProps) {
-  const [nowTick, setNowTick] = useState(0)
+  const [nowTime, setNowTime] = useState(Date.now)
   const tr = (key: string) => t(uiLang, key)
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowTick((x) => x + 1), 1000)
-    return () => window.clearInterval(id)
+    const refresh = () => setNowTime(Date.now())
+    const id = window.setInterval(refresh, 1000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', refresh)
+    }
   }, [])
 
   const remainingDHMS = useMemo(
-    () => calcRemainingDHMS(targetDate),
-    [targetDate, nowTick],
+    () => format === 'dhms' ? calcRemainingDHMS(targetDate, nowTime) : { days: 0, hours: 0, minutes: 0, seconds: 0 },
+    [targetDate, nowTime, format],
   )
   const remainingMWDH = useMemo(
-    () => calcRemainingMWDH(targetDate),
-    [targetDate, nowTick],
+    () => format === 'mwdh' ? calcRemainingMWDH(targetDate, nowTime) : { months: 0, weeks: 0, days: 0, hours: 0 },
+    [targetDate, nowTime, format],
   )
 
   const labelClass =

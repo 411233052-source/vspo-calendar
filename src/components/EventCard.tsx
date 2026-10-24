@@ -5,9 +5,7 @@ import {
   getMemberName,
   type UiLang,
 } from '../utils/i18n'
-import { EventActionModal } from './EventActionModal'
 import {
-  buildEventModalDateLabel,
   buildEventTitlePair,
   getEventVisualMeta,
 } from '../utils/eventVisuals'
@@ -87,13 +85,11 @@ function EventCardInner({
   const { member, date, type } = event
   const theme = member.themeColor
   const memberLabel = getMemberName(member, uiLang)
-  const [isActionModalOpen, setIsActionModalOpen] = useState(false)
   const visual = getEventVisualMeta(type)
   const { shortTitle, fullTitle } = buildEventTitlePair(event, uiLang)
 
   const handleClick = useCallback(() => {
     onSelect(event)
-    setIsActionModalOpen(true)
   }, [onSelect, event])
 
   return (
@@ -146,15 +142,6 @@ function EventCardInner({
           </div>
         </div>
       </button>
-      <EventActionModal
-        isOpen={isActionModalOpen}
-        onClose={() => setIsActionModalOpen(false)}
-        icon={visual.icon}
-        typeLabel={visual.shortLabel}
-        imageUrl={member.image_url}
-        title={fullTitle}
-        dateLabel={buildEventModalDateLabel(event, uiLang)}
-      />
     </>
   )
 }

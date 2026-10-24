@@ -50,17 +50,19 @@ function normalizeMember(m: VspoMemberFileRow): VspoMember {
   }
 }
 
-export const members: VspoMember[] = (membersJson as VspoMemberFileRow[]).map(
+export const members: VspoMember[] = membersJson.map(
   normalizeMember,
 )
 
-export type NextBirthdayResult = {
-  member: VspoMember
-  targetDate: Date
+export type VspoEventType = 'birthday' | 'anniversary' | 'debut' | '3d_debut' | 'new_outfit'
+
+export function isVspoEventType(value: string): value is VspoEventType {
+  return value === 'birthday' || value === 'anniversary' || value === 'debut' ||
+    value === '3d_debut' || value === 'new_outfit'
 }
 
 export interface VspoEvent {
-  type: 'birthday' | 'anniversary' | 'debut' | '3d_debut' | (string & {})
+  type: VspoEventType
   date: Date
   member: VspoMember
   /** 與 member.id 一致；立繪／比對用，避免僅依賴 member 參照時遺失 id */
@@ -69,9 +71,7 @@ export interface VspoEvent {
 }
 
 export function getEventMemberId(event: VspoEvent): string {
-  const fromField = event.memberId?.trim()
-  if (fromField) return fromField
-  return (event.member?.id ?? '').trim()
+  return event.memberId
 }
 
 /** 日本（Asia/Tokyo）における暦の年月日・時分秒 */
@@ -202,17 +202,13 @@ export function resolveEventToNextOccurrence(
   return { ...event, memberId }
 }
 
-// Anniversary calculation intentionally kept out of data source for now.
-// We keep `VspoEvent['type']` and UI branches compatible so we can re-enable
-// anniversaries later without refactoring.
-
 /**
  * Get all upcoming events (birthdays and anniversaries) sorted by date.
  */
 export function getAllUpcomingEvents(now = getJSTNow()): VspoEvent[] {
   const events: VspoEvent[] = []
 
-  ;(members as VspoMember[]).forEach((member) => {
+  ;members.forEach((member) => {
     // Add birthday event
     const nextBirthday = nextOccurrenceFrom(now, member.birthday)
     events.push({
@@ -253,26 +249,6 @@ export function sortEventsChronologically(events: VspoEvent[]): VspoEvent[] {
   return [...events].sort((a, b) => a.date.getTime() - b.date.getTime())
 }
 
-/**
- * Index in `events` of the earliest upcoming event for this member (by date).
- */
-export function findIndexOfEarliestEventForMember(
-  events: VspoEvent[],
-  memberId: string,
-): number {
-  let bestIdx = -1
-  let bestTime = Infinity
-  events.forEach((e, i) => {
-    if (getEventMemberId(e) !== memberId) return
-    const t = e.date.getTime()
-    if (t < bestTime) {
-      bestTime = t
-      bestIdx = i
-    }
-  })
-  return bestIdx
-}
-
 function daysInYear(year: number): number {
   const isLeap =
     (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
@@ -300,69 +276,6 @@ export function getYearTimelinePercent(date: Date): number {
   return Math.min(100, Math.max(0, (doy / total) * 100))
 }
 
-/**
- * Find the next upcoming event (birthday or anniversary) from the provided time.
- * The target date is at local time 00:00:00 of that event.
- */
-export function getNextUpcomingEvent(now = getJSTNow()): {
-  event: VspoEvent
-  targetDate: Date
-} {
-  const allEvents = getAllUpcomingEvents(now)
-  if (allEvents.length === 0) {
-    throw new Error('No events found in vspo_members.json')
-  }
-  const nextEvent = allEvents[0]
-  return { event: nextEvent, targetDate: nextEvent.date }
-}
-
-/**
- * Find the next upcoming birthday from the provided time (handles cross-year).
- * The target date is at local time 00:00:00 of that birthday.
- * @deprecated Use getNextUpcomingEvent() instead for events including anniversaries
- */
-export function getNextUpcomingBirthday(now = getJSTNow()): NextBirthdayResult {
-  const baseNow = now
-  const candidates = (members as VspoMember[]).map((m) => {
-    const targetDate = nextOccurrenceFrom(baseNow, m.birthday)
-    return { member: m, targetDate }
-  })
-
-  candidates.sort((a, b) => a.targetDate.getTime() - b.targetDate.getTime())
-
-  // If there are no members, throw early (shouldn't happen in normal usage)
-  const next = candidates[0]
-  if (!next) {
-    throw new Error('No members found in vspo_members.json')
-  }
-
-  // normalize just in case, keep it as start-of-day
-  return { member: next.member, targetDate: startOfDay(next.targetDate) }
-}
-
-/**
- * Get the next birthday for a specific member by ID.
- */
-export function getNextBirthdayByMemberId(
-  memberId: string,
-  now = getJSTNow(),
-): NextBirthdayResult {
-  const member = (members as VspoMember[]).find((m) => m.id === memberId)
-  if (!member) {
-    throw new Error(`Member with id "${memberId}" not found`)
-  }
-
-  const targetDate = nextOccurrenceFrom(now, member.birthday)
-  return { member, targetDate: startOfDay(targetDate) }
-}
-
-/**
- * Get a member by ID.
- */
-export function getMemberById(memberId: string): VspoMember | undefined {
-  return (members as VspoMember[]).find((m) => m.id === memberId)
-}
-
 export type CalendarDay = {
   date: Date | null // null for empty cells
   day: number | null // day number, null for empty cells
@@ -379,12 +292,13 @@ export type CalendarDay = {
 export function generateCalendar(
   year: number,
   month: number, // 0-11 (0 = January)
+  now = getJSTNow(),
 ): CalendarDay[] {
   const firstDayOfWeek = jstCalendarWeekday(year, month, 1)
   const daysInMonth = daysInJstMonth(year, month)
 
   const calendar: CalendarDay[] = []
-  const today = getJSTWallClockParts(getJSTNow())
+  const today = getJSTWallClockParts(now)
   const isViewingCurrentMonth =
     today.year === year && today.monthIndex === month
 
@@ -421,7 +335,7 @@ export function generateCalendar(
     const dayStr = String(day).padStart(2, '0')
     const birthdayKey = `${monthStr}-${dayStr}`
 
-    const birthdays = (members as VspoMember[]).filter(
+    const birthdays = members.filter(
       (m) => m.birthday === birthdayKey,
     )
 
@@ -463,99 +377,33 @@ export function getEventsForMonth(
   year: number,
   month: number, // 0-11
 ): VspoEvent[] {
-  const ref = jstMidnight(year, month, 1)
-  const allEvents = getAllUpcomingEvents(ref)
-
-  // Filter events that occur in the specified month
-  return allEvents.filter((event) => {
-    const p = getJSTWallClockParts(event.date)
-    return p.year === year && p.monthIndex === month
-  })
-}
-
-/**
- * Get all birthday events for a specific month.
- * @deprecated Use getEventsForMonth() instead for events including anniversaries
- */
-export function getBirthdaysForMonth(
-  year: number,
-  month: number, // 0-11
-): Array<{ date: Date; members: VspoMember[] }> {
-  const events: Map<number, VspoMember[]> = new Map()
-
-  ;(members as VspoMember[]).forEach((member) => {
-    const { monthIndex, day } = parseMonthDay(member.birthday)
-    if (monthIndex === month) {
-      const dayNum = day
-      if (!events.has(dayNum)) {
-        events.set(dayNum, [])
+  const events: VspoEvent[] = []
+  for (const member of members) {
+    const birthday = parseMonthDay(member.birthday)
+    if (birthday.monthIndex === month) {
+      events.push({
+        type: 'birthday',
+        date: jstMidnight(year, month, birthday.day),
+        member,
+        memberId: member.id,
+      })
+    }
+    if (member.debut_date) {
+      const [debutYear, debutMonth, debutDay] = member.debut_date
+        .split('-')
+        .map(Number)
+      if (debutMonth - 1 === month && year > debutYear) {
+        events.push({
+          type: 'anniversary',
+          date: jstMidnight(year, month, debutDay),
+          member,
+          memberId: member.id,
+          years: year - debutYear,
+        })
       }
-      events.get(dayNum)!.push(member)
     }
-  })
-
-  // Convert to array and sort by date
-  return Array.from(events.entries())
-    .map(([day, members]) => ({
-      date: jstMidnight(year, month, day),
-      members,
-    }))
-    .sort((a, b) => a.date.getTime() - b.date.getTime())
-}
-
-export type PastBirthdayEvent = {
-  member: VspoMember
-  date: Date
-  year: number
-}
-
-/**
- * Get all past birthday events (birthdays that have already passed this year).
- * If it's early in the year, also include birthdays from late last year to avoid empty list.
- */
-export function getPastBirthdays(now = getJSTNow()): PastBirthdayEvent[] {
-  const { year: currentYear, monthIndex: currentMonth } =
-    getJSTWallClockParts(now)
-  const events: PastBirthdayEvent[] = []
-
-  ;(members as VspoMember[]).forEach((member) => {
-    const { monthIndex, day } = parseMonthDay(member.birthday)
-    const thisYearDate = jstMidnight(currentYear, monthIndex, day)
-    const lastYearDate = jstMidnight(currentYear - 1, monthIndex, day)
-
-    // Check if birthday has passed this year
-    if (thisYearDate.getTime() < now.getTime()) {
-      events.push({
-        member,
-        date: thisYearDate,
-        year: currentYear,
-      })
-    }
-    // If it's early in the year (before March), also include last year's late birthdays
-    else if (currentMonth < 2 && lastYearDate.getTime() < now.getTime()) {
-      events.push({
-        member,
-        date: lastYearDate,
-        year: currentYear - 1,
-      })
-    }
-  })
-
-  // Sort by date descending (most recent first)
-  return events.sort((a, b) => b.date.getTime() - a.date.getTime())
-}
-
-/**
- * Get all past events.
- * Historical archive UI now relies on `src/data/vspo_streams.json` only,
- * so we intentionally do not auto-generate synthetic past events here.
- *
- * NOTE: Upcoming countdown logic is unaffected and still uses
- * `getAllUpcomingEvents()`.
- */
-export function getAllPastEvents(now = getJSTNow()): VspoEvent[] {
-  void now
-  return []
+  }
+  return sortEventsChronologically(events)
 }
 
 export type GenerationGroup = {
@@ -585,7 +433,7 @@ export type YearGroup = {
  */
 export function getDebutTimeline(): YearGroup[] {
   // Import history events
-  const historyEvents = (historyEventsData as unknown as HistoryEvent[]) || []
+  const historyEvents = historyEventsData
 
   // Group by year
   const yearMap = new Map<number, Map<string, VspoMember[]>>()
@@ -602,7 +450,7 @@ export function getDebutTimeline(): YearGroup[] {
   })
 
   // Process members
-  ;(members as VspoMember[]).forEach((member) => {
+  ;members.forEach((member) => {
     const [yearStr] = member.debut_date.split('-')
     const year = parseInt(yearStr, 10)
 

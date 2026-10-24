@@ -111,14 +111,6 @@ export function groupEventsByTimelineWindow(
   return groups.filter((g) => g.events.length > 0)
 }
 
-export function eventTypeCategory(
-  event: VspoEvent,
-): EventTypeFilter | null {
-  if (event.type === 'birthday') return 'birthday'
-  if (event.type === 'anniversary') return 'anniversary'
-  return null
-}
-
 export function eventSearchBlob(event: VspoEvent, lang: UiLang): string {
   const { member, date, type, years } = event
   const y = years != null ? String(years) : ''
@@ -136,16 +128,6 @@ export function eventSearchBlob(event: VspoEvent, lang: UiLang): string {
   ]
     .join(' ')
     .toLowerCase()
-}
-
-export function passesTypeFilters(
-  event: VspoEvent,
-  selected: EventTypeFilter[],
-): boolean {
-  if (selected.length === 0) return true
-  const cat = eventTypeCategory(event)
-  if (!cat) return false
-  return selected.includes(cat)
 }
 
 /** 與 EventModal 卡片 key / scroll 錨點一致 */
