@@ -5,19 +5,55 @@ import { SaxesParser } from 'saxes'
 import { canonical, dataDir, key, read, save, validDay } from './stream-data.mjs'
 
 const rules = [
-  ['new_outfit', /新衣[裝装]|new\s+outfit/i],
+  ['new_outfit', /新衣[裝装]|new\s*outfit/i],
   ['anniversary', /[周週]年|anniversary/i],
-  ['birthday', /誕生日|生誕祭|birthday/i],
+  ['birthday', /誕生日|生誕祭|生誕記念|birthday/i],
   ['3d_debut', /3d\s*(?:お披露目|初披露|debut)/i],
   ['debut', /初配信|debut/i],
 ]
 
-export function classify(title) {
+const game = /鳴潮|DBD|Dead by Daylight|ポケコロ|風燕伝|Where Winds Meet|Dota\s*2|Valorant|Apex Legends|Minecraft|League of Legends/i
+const clip = /#shorts?\b|短片|切り抜き|歌わせていただきました|歌ってみた|coverメドレー|翻唱剪輯/i
+const group = /(?:ぶいすぽ(?:っ)?[!！]?|vspo[!！]?)\s*\d+\s*[周週]年|\d+[周週]年大感謝祭|ぶいすぽに入って.*周年/i
+const sideEvent = /postcard|signing|サイン|post[- ]anniversary chat|カウントダウン|countdown|迎える配信|迎えたい|ASMR\s*サンプル|メンバーシップ開設|誕生日配信を.*迎え/i
+const roster = read(dataDir, 'vspo_members')
+
+function namesOf(member) {
+  return [member?.name_jp, member?.name_en, member?.name_zh, member?.id]
+    .filter(Boolean).map(name => name.toLowerCase().replace(/\s/g, '').replaceAll('兔', '兎'))
+}
+
+export function classify(title, { member_id = '', section = '' } = {}) {
   const text = title.normalize('NFKC')
-  // Only an independent debut keyword counts as a second debut tag.
-  return rules.filter(([type, pattern]) => pattern.test(
-    type === 'debut' ? text.replace(/3d\s*debut/ig, '') : text
-  )).map(([type]) => type)
+  if (section === 'shorts' || clip.test(text) || group.test(text) || sideEvent.test(text)) return []
+
+  const member = roster.find(m => m.id === canonical(member_id))
+  const names = namesOf(member)
+  const compact = text.toLowerCase().replace(/\s/g, '').replaceAll('兔', '兎')
+  const tags = compact.match(/#[\p{L}\p{N}_]+/gu) ?? []
+  const ownTag = tags.some(tag => names.some(name => tag.includes(name)) &&
+    /周年|週年|anniversary|誕生日|生誕|birthday|爆誕|新衣装/.test(tag))
+  // A main event may include a merchandise announcement or a chat segment.
+  const main = /周年記念配信|記念(?:3d)?ライブ|誕生日配信|birthday party|凸待ち|お披露目/i.test(text)
+  if (/グッズ|merch(?:andise)?\b/i.test(text) && !main &&
+      !(ownTag && /本日|今日|誕生日だし|年目|デビューして|お誕生日|ありがとう/.test(text))) return []
+  if (/雑談|雜談|zatsudan/i.test(text) && (!main || /明日|前夜|ありがとう|だしたよ|振り返/.test(text))) return []
+
+  const anniversary = /周年|週年|anniversary/i.test(text)
+  const birthdayContext = /生まれた|うまれた|生まれました|誕生祝い|歳にな|🎂/.test(text)
+  const ownBirth = /爆誕/.test(text) && !/(ギャング|メテオ|チーム|新キャラ)爆誕/.test(text) &&
+    (birthdayContext || names.some(name => compact.includes(name + '爆誕')) ||
+      tags.some(tag => /^#爆誕(?:祭|\d*)$/.test(tag)))
+  const otherBirthday = /(?:杯|大会|カップ).*誕生日|(?:お)?誕生日おめでとう/.test(text) &&
+    !/自分|わたし|私の|自分の/.test(text) && !ownTag
+  const debutText = text.replace(/3d\s*(?:chibi\s*)?debut/ig, '')
+
+  return rules.filter(([type, pattern]) => {
+    if (type === 'debut') return !anniversary && !game.test(text) && pattern.test(debutText)
+    if (type === 'anniversary' && game.test(text) && !ownTag) return false
+    if (type === 'birthday') return !otherBirthday && (pattern.test(text) || ownBirth)
+    return pattern.test(text)
+  }).map(([type]) => type)
 }
 
 function entries(xml) {
@@ -26,10 +62,11 @@ function entries(xml) {
   const path = []
   let row
   parser.on('doctype', () => { throw Error('Unexpected DOCTYPE') })
-  parser.on('opentag', ({ name }) => {
+  parser.on('opentag', ({ name, attributes }) => {
     path.push(name)
     if (path.length === 1 && name !== 'feed') throw Error('Expected Atom feed')
     if (path.length === 2 && name === 'entry') row = {}
+    if (row && name === 'link' && attributes.href?.includes('/shorts/')) row.section = 'shorts'
   })
   function append(text) {
     const name = path[2]
@@ -85,8 +122,20 @@ async function rss(id, get) {
   return entries(xml).map(row => {
     const owner = row['yt:channelId']?.trim()
     if (owner !== id) throw Error('Missing or mismatched channel ID')
-    return { video_id: row['yt:videoId']?.trim(), title: row.title?.trim(), date: japanDay(row.published?.trim()) }
+    return { section: row.section, video_id: row['yt:videoId']?.trim(), title: row.title?.trim(), date: japanDay(row.published?.trim()) }
   })
+}
+
+// Uploads playlists omit the Shorts tab. Check only matching IDs, without a body or API key.
+async function isShort(id, request, timeout) {
+  const response = await request('https://www.youtube.com/shorts/' + id, {
+    method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(timeout),
+  })
+  if (response.status === 200) return true
+  const target = new URL(response.headers.get('location') || '/', 'https://www.youtube.com')
+  if ([301, 302, 303, 307, 308].includes(response.status) &&
+      target.pathname === '/watch' && target.searchParams.get('v') === id) return false
+  throw Error('Unknown Shorts status for ' + id + ': HTTP ' + response.status)
 }
 
 async function download(request, url, timeout, stats, headers) {
@@ -144,11 +193,12 @@ export async function run(args, {
         const videos = await source(id, get)
         // Stage a complete channel before accepting any of its entries.
         const batch = []
-        for (const { video_id, title, date } of videos) {
+        for (const { video_id, title, date, section } of videos) {
           const item = { member_id, date, video_id, title }
           if (!validVideo(item)) throw Error('Invalid video metadata')
-          for (const type of classify(title)) {
-            if (backfill && type === 'debut') continue
+          const types = classify(title, { member_id, section })
+          if (backfill && types.length && await isShort(video_id, request, timeout)) continue
+          for (const type of types) {
             batch.push({ ...item, type })
           }
         }

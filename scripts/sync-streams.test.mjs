@@ -123,7 +123,12 @@ test('malformed XML, metadata, existing JSON and duplicate keys preserve origina
 test('backfill paginates metadata only and excludes cutoff day in JST', async t => {
   const { dir, id, file } = fixture(t)
   const bytes = readFileSync(file)
-  const request = async url => {
+  const request = async (url, options) => {
+    if (url.includes('/shorts/')) {
+      assert.equal(options.method, 'HEAD')
+      assert.equal(options.headers, undefined)
+      return Response.redirect('https://www.youtube.com/watch?v=12345678901', 303)
+    }
     const { pathname, searchParams } = new URL(url)
     if (pathname.endsWith('/channels')) return Response.json({ items: [
       { contentDetails: { relatedPlaylists: { uploads: 'uploads' } } },
@@ -131,7 +136,7 @@ test('backfill paginates metadata only and excludes cutoff day in JST', async t 
     assert(pathname.endsWith('/playlistItems'))
     const next = searchParams.get('pageToken')
     return Response.json({ nextPageToken: next ? undefined : 'second', items: [{
-      snippet: { title: '3D Debut 初配信', videoOwnerChannelId: id },
+      snippet: { title: '3D Debut', videoOwnerChannelId: id },
       contentDetails: { videoId: next ? '12345678901' : 'ABCDEFGHIJK',
         videoPublishedAt: next ? '2026-05-18T15:00:00Z' : '2026-05-18T14:59:59Z' },
     }] })
@@ -166,4 +171,57 @@ test('auto-apply isolates persistent timeout and processes the next member', asy
   assert.equal(report.written, 3)
   assert.match(report.failures[0].reason, /timeout/i)
   assert.equal(read(dir, 'vspo_streams')[0].member_id, 'yuuhi')
+})
+
+test('reject clips, side events, group campaigns, games and third-party birthdays', () => {
+  for (const title of [
+    '新衣装 #shorts', '新衣装 歌わせていただきました', '誕生日記念ライブで歌ってみた',
+    'Key coverメドレー #空澄セナ6周年記念LIVE', 'Birthday postcard', 'Anniversary signing',
+    '誕生日サイン会', '誕生日グッズ紹介', 'Birthday Merch 誕生日グッズ',
+    '#ぶいすぽ７周年 秋葉原で探せ', '７周年大感謝祭の七夕企画', 'ぶいすぽに入って３周年記念',
+    '鳴潮２周年', 'DBD 周年イベ', 'ポケコロ１５周年', '風燕伝 1周年記念',
+    'post anniversary chat', '雑談 新衣装お披露目ありがとうございました',
+    '夜ふかし雑談 新衣装だしたよ', '深夜雑談 明日6周年3Dライブ',
+    '2周年をみんなで迎えたい 明日はライブ', '2周年迎える配信',
+    'お誕生日カウントダウン', '4周年カウントダウン 逆凸', 'ASMRサンプル 5周年',
+    'メンバーシップ開設5周年記念', 'VALORANT 誕生日配信を気分良く迎えられるか',
+    'キズナアイ杯 アイちゃんお誕生日おめでとう', '花芽なずなさんお誕生日おめでとう',
+    'Dota 2 DEBUT', '3d Chibi debut', '#ギャング爆誕', 'メテオ爆誕したい', '爆誕',
+  ]) assert.deepEqual(classify(title, { member_id: 'sena' }), [], title)
+  assert.deepEqual(classify('新衣装', { section: 'shorts' }), [])
+})
+
+test('keep personal celebrations, including mixed titles, without false debut tags', () => {
+  for (const [member_id, title, expected] of [
+    ['meto', '#小森めと爆誕2026', ['birthday']],
+    ['kuromu', '夜乃くろむ爆誕', ['birthday']],
+    ['toto', '#小雀とと生誕記念3Dライブ', ['birthday']],
+    ['yuhi', 'お誕生日おめでとう！自分！', ['birthday']],
+    ['sumire', '#花芽すみれ新衣装 ８周年だ！', ['new_outfit', 'anniversary']],
+    ['kuromu', '#夜乃くろむ3周年 今日で初配信から3年', ['anniversary']],
+    ['remia', '2nd Anniversary + 3d Chibi debut', ['anniversary']],
+    ['nazuna', '８周年記念配信 今年は飲酒雑談', ['anniversary']],
+    ['beni', '#八雲べに生誕記念2026 お誕生日 グッズ告知や凸待ち', ['birthday']],
+    ['ema', '#藍沢エマ5周年 デビューして5年 グッズ告知あり', ['anniversary']],
+    ['tsuna', '鳴潮 #猫汰つな4周年', ['anniversary']],
+  ]) assert.deepEqual(classify(title, { member_id }), expected, title)
+})
+
+test('RSS alternate link and upload metadata both exclude unmarked Shorts', async t => {
+  const { dir, entry, file } = fixture(t)
+  const bytes = readFileSync(file)
+  const xml = '<feed>' + entry.replace('<entry>', '<entry><link rel="alternate" href="https://www.youtube.com/shorts/abcdefghijk"/>') + '</feed>'
+  const rss = await run(['--auto-apply'], { dir, request: async () => new Response(xml) })
+  assert.equal(rss.failed, 0)
+  assert.equal(rss.written, 0)
+  const result = await run(['--auto-apply'], { dir,
+    source: async () => [{ title: '新衣装', date: '2026-06-01', video_id: 'abcdefghijk' }],
+    request: async (_, options) => {
+      assert.equal(options.method, 'HEAD')
+      return new Response(null, { status: 200 })
+    },
+  })
+  assert.equal(result.failed, 0)
+  assert.equal(result.written, 0)
+  assert.deepEqual(readFileSync(file), bytes)
 })
