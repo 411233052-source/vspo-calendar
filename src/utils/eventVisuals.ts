@@ -10,11 +10,11 @@ type EventVisualMeta = {
 }
 
 const EVENT_VISUALS: Record<VspoEvent['type'], EventVisualMeta> = {
-  birthday: { icon: '??', softBgClass: 'bg-pink-400/20', softTextClass: 'text-pink-100', shortLabel: '??' },
-  anniversary: { icon: '??', softBgClass: 'bg-violet-400/20', softTextClass: 'text-violet-100', shortLabel: '??' },
-  debut: { icon: '???', softBgClass: 'bg-sky-400/20', softTextClass: 'text-sky-100', shortLabel: '???' },
-  '3d_debut': { icon: '?', softBgClass: 'bg-cyan-400/20', softTextClass: 'text-cyan-100', shortLabel: '3D ??' },
-  new_outfit: { icon: '??', softBgClass: 'bg-emerald-400/20', softTextClass: 'text-emerald-100', shortLabel: '???' },
+  birthday: { icon: '🎂', softBgClass: 'bg-pink-400/20', softTextClass: 'text-pink-100', shortLabel: '生日' },
+  anniversary: { icon: '⭐️', softBgClass: 'bg-violet-400/20', softTextClass: 'text-violet-100', shortLabel: '周年' },
+  debut: { icon: '🎙️', softBgClass: 'bg-sky-400/20', softTextClass: 'text-sky-100', shortLabel: '初配信' },
+  '3d_debut': { icon: '✨', softBgClass: 'bg-cyan-400/20', softTextClass: 'text-cyan-100', shortLabel: '3D 披露' },
+  new_outfit: { icon: '👗', softBgClass: 'bg-emerald-400/20', softTextClass: 'text-emerald-100', shortLabel: '新衣裝' },
 }
 
 export function getEventVisualMeta(eventType: VspoEvent['type']): EventVisualMeta {

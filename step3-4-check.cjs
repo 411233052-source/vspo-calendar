@@ -222,6 +222,32 @@ assert(openYear)
 openYear.props.onClick(); left.render()
 assert(!left.find(n => n.type === 'button' && left.text(n).includes('▾')))
 left.unmount()
-assert.notEqual(load('src/utils/eventVisuals.ts').getEventVisualMeta('debut').shortLabel,
-  load('src/utils/eventVisuals.ts').getEventVisualMeta('3d_debut').shortLabel)
+const { getEventVisualMeta } = load('src/utils/eventVisuals.ts')
+for (const [type, icon, label] of [
+  ['birthday', '🎂', '生日'],
+  ['anniversary', '⭐️', '周年'],
+  ['debut', '🎙️', '初配信'],
+  ['3d_debut', '✨', '3D 披露'],
+  ['new_outfit', '👗', '新衣裝'],
+]) {
+  const visual = getEventVisualMeta(type)
+  assert.equal(visual.icon, icon, type)
+  assert.equal(visual.shortLabel, label, type)
+}
+
+// The December archive becomes visible at midnight JST even on non-Japan devices.
+const midnight = Date.parse('2026-12-09T15:00:00Z')
+const archive = mount('src/components/LeftSidebar.tsx', 'LeftSidebar', {
+  isOpen: true, uiLang: 'en', nowTime: midnight - 1,
+  currentEvent: { ...current, type: 'birthday', member: date.members.find(m => m.id === 'met') },
+  onPlayClickSound() {}, onPreview() {},
+})
+assert(!archive.text(archive.tree).includes('2026/12/10'))
+archive.update({ nowTime: midnight })
+assert(archive.text(archive.tree).includes('2026/12/10'))
+assert(archive.text(archive.tree).includes('December'))
+archive.update({ uiLang: 'jp' })
+assert(archive.text(archive.tree).includes('小森めと 生日'))
+assert(archive.text(archive.tree).includes('🎂'))
+archive.unmount()
 console.log('PASS: countdown/calendar rollover, owned preview and slideshow recovery, keyed lazy sessions, shared native-dialog lifecycle/Escape, encoded video link, accordion, distinct debut types.')
