@@ -195,6 +195,23 @@ for (const name of ['AboutModal', 'QuizModal', 'TimelineModal', 'EventModal', 'E
   modal.unmount()
 }
 
+for (const uiLang of ['jp', 'en', 'zh']) {
+  const right = mount('src/components/RightSidebar.tsx', 'RightSidebar', {
+    isOpen: true, currentEvent: current, uiLang, nowTime: Date.parse('2026-10-24T00:00:00Z'),
+    onPlayClickSound() {}, onPreview() {},
+  })
+  const toggle = () => {
+    right.find(n => n.type === 'button' && n.props['aria-label'] === labels.t(uiLang, 'rightSidebar.toggleYearView')).props.onClick()
+    right.render()
+  }
+  assert(right.find(n => n.props?.['aria-label'] === labels.t(uiLang, 'rightSidebar.nextMonth')))
+  toggle()
+  assert(right.find(n => n.props?.['aria-label'] === labels.t(uiLang, 'rightSidebar.nextYear')))
+  assert(right.text(right.tree).includes('2026'))
+  toggle()
+  right.unmount()
+}
+
 const left = mount('src/components/LeftSidebar.tsx', 'LeftSidebar', {
   isOpen: true, currentEvent: current, uiLang: 'en', nowTime: Date.parse('2026-10-24T00:00:00Z'),
   onPlayClickSound() {}, onPreview() {},

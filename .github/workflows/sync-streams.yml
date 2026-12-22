@@ -1,0 +1,49 @@
+name: Sync YouTube streams
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 23 * * *' # 08:17 JST
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-streams-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/sync-streams.mjs --auto-apply
+      - name: Verify static build
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee logs/build.log
+      - name: Publish changed streams only
+        shell: bash
+        run: |
+          git add -- src/data/vspo_streams.json
+          if git diff --cached --quiet -- src/data/vspo_streams.json; then
+            echo "No changes"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update VSPO streams" -- src/data/vspo_streams.json
+          git push origin HEAD:main
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-sync-logs
+          path: logs/
+          if-no-files-found: warn

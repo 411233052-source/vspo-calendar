@@ -1,0 +1,34 @@
+# VSPO 影片同步
+
+使用 Node.js 24.2 以上的 24.x 版本，在專案根目錄執行 `npm ci`。網站只讀靜態 JSON，瀏覽器不執行同步腳本。
+
+## 日常更新
+
+- `node scripts/sync-streams.mjs --dry-run` 只讀 YouTube RSS，在 `logs/sync-report.json` 查看 preview、重試次數與失敗原因。
+- `node scripts/sync-streams.mjs --auto-apply` 直接合併正式檔，完全略過 pending。無新增時不重排或寫檔。
+- 無參數保留舊佇列模式。不要同時啟動多個寫入程序。
+- `node --test scripts/sync-streams.test.mjs` 使用隔離樣本，不連線。完成更新後以 `npm run build` 驗證。
+
+頻道來源為 [VSPO 官方成員頁](https://vspo.jp/member/)。每筆保留 member_id，youtube_channel_id 填 UC 加 22 個英數、底線或連字號。source_url 是官方提供的頻道連結，若為 @帳號則使用該頁的 channel ID。未確認時填空字串。
+
+標題關鍵字可能命中商品或團體活動。日期使用影片發布日換算日本日期，可能與直播日不同。既有資料以標準化成員、活動類型和影片 ID 去重，不覆蓋舊標題或日期。來源資料錯誤時捨棄該頻道本次結果，正式檔本身不合法時整批停止。
+
+GitHub Actions 每日 08:17 JST 或手動執行，讀寫 main，僅提交通過建置的正式 JSON 變更。需允許 Actions 寫入 main。每次報告與建置輸出可從 stream-sync-logs 下載。工作流程不負責網站部署。
+
+## 一次性補檔
+
+只在本機執行。需啟用 YouTube Data API v3，使用僅限該 API 的金鑰。以 PowerShell 當次程序輸入，無須修改 .env。每日 RSS 不需要此金鑰。
+
+```powershell
+$env:YOUTUBE_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'YouTube API key' -AsSecureString)).Password
+try {
+  node scripts/backfill-streams.mjs --dry-run
+  Get-Content -Raw -Encoding UTF8 logs/backfill-report.json
+  # 要實際寫入時，取消下一行註解再執行
+  # node scripts/backfill-streams.mjs --auto-apply
+} finally {
+  Remove-Item Env:YOUTUBE_API_KEY
+}
+```
+
+預設乾跑。透過 [channels.list](https://developers.google.com/youtube/v3/docs/channels/list) 取得 uploads，再用 [playlistItems.list](https://developers.google.com/youtube/v3/docs/playlistItems/list) 分頁讀取公開 metadata。完整翻頁會消耗 API 配額，乾跑也會。只補日本日期自 2026-05-19 起的新衣裝、生日、週年、3D 初披露。私人、已刪除或無公開發布時間的項目無法補齊。可安全重跑補抓失敗頻道。

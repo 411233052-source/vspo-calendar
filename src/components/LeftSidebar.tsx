@@ -47,7 +47,8 @@ function formatDate(date: Date): string {
   return `${year}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
 }
 
-function formatMonthLabel(date: Date): string {
+function formatMonthLabel(date: Date, lang: UiLang): string {
+  if (lang === 'en') return date.toLocaleString('en-US', { month: 'long', timeZone: 'Asia/Tokyo' })
   return `${getJSTWallClockParts(date).monthIndex + 1}月`
 }
 
@@ -86,7 +87,7 @@ export function LeftSidebar({
       .filter((stream) => Boolean(stream.video_id))
       .filter((stream) => {
         const date = streamArchiveDate(stream.date)
-        return date.getTime() < nowTime
+        return date.getTime() <= nowTime
       })
       .map((stream) => ({
         type: stream.type,
@@ -156,7 +157,7 @@ export function LeftSidebar({
     })
     return Array.from(monthMap.entries()).map(([key, monthEvents]) => ({
       key,
-      monthLabel: formatMonthLabel(monthEvents[0].date),
+      monthLabel: formatMonthLabel(monthEvents[0].date, uiLang),
       events: monthEvents,
     }))
   }

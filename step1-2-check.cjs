@@ -37,7 +37,13 @@ const load = createLoader({}, { localStorage: storage })
 const date = load('src/utils/dateUtils.ts'), i18n = load('src/utils/i18n.ts')
 const streams = load('src/utils/streams.ts'), quiz = load('src/utils/quizGame.ts')
 for (const [input, output] of [['met', 'met'], [' METO ', 'met'], ['yuuhi', 'yuuhi'], ['YuHi', 'yuuhi']]) assert.equal(streams.normalizeMemberId(input), output)
-assert.equal(streams.streams.length, 336)
+assert(streams.streams.length >= 335)
+assert.equal(streams.streams.length, require('./src/data/vspo_streams.json').length)
+assert.equal(new Set(streams.streams.map(s => [s.member_id, s.type, s.video_id].join(':'))).size, streams.streams.length)
+for (const type of ['birthday', 'new_outfit']) {
+  assert.equal(streams.streams.filter(s => s.member_id === 'uruha' && s.date === '2020-12-23' &&
+    s.video_id === 'wovB4FL5P0c' && s.type === type).length, 1)
+}
 assert(streams.streams.every(s => date.members.some(m => m.id === s.member_id)))
 for (const id of ['met', 'yuuhi']) assert(streams.streams.some(s => s.member_id === id && s.type === 'debut'))
 assert.equal(date.isVspoEventType('unknown_event'), false)
