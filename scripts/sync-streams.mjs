@@ -15,10 +15,10 @@ const remake = r`(?:リメイク|リニューアル)衣装|(?:衣装|服)[のが
 const words = {
   new_outfit: r`新衣[装裝]|` + remake,
   anniversary: r`(?:${nth})?[周週]年`,
-  birthday: r`お?誕生[日祭]|生誕(?:祭|記念|ライブ|live|20\d\d)|バースデ[ーイ]?|ばーすで[ーい]?`,
-  '3d_debut': r`3d\s*(?:初?お披露目|初披露|化(?!し)|debut)(?!が|は|どう|の|まで|後)`,
+  birthday: r`お?誕生[日祭]|生誕(?:祭|記念|ライブ|live)|(?<!爆)誕20\d\d|バースデ[ーイ]?|ばーすで[ーい]?`,
+  '3d_debut': r`3d\s*(?:初?お披露目|初披露|化(?!し)|debut)(?!が|は|どう|の|まで|後|けって)`,
   // Not "新年初配信", the first stream of a year.
-  debut: r`(?<![年月日週後帰\d]の?)初配信`,
+  debut: r`(?<![年月日週後帰\d]の?)初配信(?!で(?!す)|から|を?振り返|見て|ありがと|お?疲れ)`,
 }
 // Too loose to count on their own: they need the member's name or a heading.
 const english = { new_outfit: r`new\s*outfit`, anniversary: r`(?:${nth})?anniversary`, birthday: r`b(?:irth)?day`,
@@ -26,18 +26,20 @@ const english = { new_outfit: r`new\s*outfit`, anniversary: r`(?:${nth})?anniver
 // Only meaningful right after the member's own name, such as "#銀城サイネ3D" or "#夜乃くろむ爆誕".
 const personal = { new_outfit: r`${nth}[周週]年記念衣装`, anniversary: r`デビュー${nth}[周週]年`, birthday: '爆誕', '3d_debut': r`3d(?![\p{L}\p{N}])` }
 const types = Object.keys(words)
+const remade = new RegExp(remake, 'u')
 const byType = pattern => Object.fromEntries(types.map(type => [type, new RegExp(pattern(type), 'iu')]))
 
 // Never a main event, whatever else the title says.
 const never = new RegExp(any(
-  r`#shorts?\b|短片|翻唱剪輯|歌わせていただきました|cover(?:ed)?\s*by|【\s*cover\s*】|coverメドレー|【[^】]*切り抜き[^】]*】`,
-  r`(?:ぶいすぽ(?:っ)?!?|vspo!?)[がはもの]?\s*${nth}(?:[周週]年|anniversary)|\d+[周週]年大感謝祭`,
+  r`#shorts?\b|短片|翻唱剪輯|歌わせていただきました|cover(?:ed)?\s*by|【\s*cover\s*】|coverメドレー|/.*\bcover\s*(?:$|【)|3d/歌ってみた|【[^】]*切り抜き[^】]*】`,
+  r`(?:ぶいすぽ(?:っ)?!?|vspo!?)[がはもの]?\s*${nth}(?:[周週]年|anniversary)|${nth}[周週]年大感謝祭`,
   r`postcard|\bsigning\b|サイン会|カウントダウン|countdown|前夜|まであと|あと\s*\d+\s*日|明日.{0,8}(?:ライブ|live|周年|誕生日|お披露目)`,
+  r`記念杯|競馬|(?:^|】)\s*お礼配信(?!も)|ありがとうございました会|(?:ライブ|live)ありがと|3d\s*振り返り|(?:誕生日|誕生祭|[周週]年)(?:配信)?まで`,
   r`(?:^|【[^】]*)\s*(?:メン限|メンバー限定)|\bonly】|watch\s*along|teaser|ティザー|予告`,
 ), 'iu')
 // These only overrule a title without the member's name or a heading.
-const side = /グッズ|merch|雑談|雜談|zatsu|切り抜き|歌ってみた|asmr|サイン|メンバーシップ|同時視聴|振り返|開封|誕生日(?:プレゼント|イラスト|ボイス)|衣装(?:で|着て|の話)|迎える|迎えたい|迎えられるか|もうすぐ|ございました|スパチャ/iu
-const game = /鳴潮|dbd|dead by daylight|ポケコロ|風燕伝|where winds meet|dota\s*2|valorant|apex|minecraft|league of legends|原神|スターレイル|ブルアカ|nikke|[周週]年(?:イベ|おめでと|ガチャ|コラボ|アプデ)/iu
+const side = /グッズ|merch|雑談|雜談|ざつだん|zatsu|お礼|御礼|切り抜き|歌ってみた|asmr|サイン|メンバーシップ|メンシ|めんし|同時視聴|振り返|開封|誕生日(?:プレゼント|イラスト|ボイス|ケーキ|が近|に変わ)|衣装(?:で|着て|の話)|迎える|迎えたい|迎えられるか|もうすぐ|ございました|スパチャ/iu
+const game = /鳴潮|雀魂|dbd|dead by daylight|ポケコロ|風燕伝|where winds meet|dota\s*2|valorant|apex|minecraft|league of legends|原神|スターレイル|ブルアカ|nikke|[周週]年(?:イベ|おめでと|ガチャ|コラボ|アプデ)/iu
 
 // 花芽すみれ, 花芽, すみれ, "Riko Solari", "Solari Riko", Riko, Solari.
 function aliases({ name_jp = '', name_en = '', id }) {
@@ -56,11 +58,16 @@ const heading = byType(type => r`(?:^|[【】〖〗◤◢&+:]|\bmy\b)\s*(?:20\d\
 const mentioned = byType(type => words[type])
 
 // "【鳴潮】2周年" is about whatever the leading bracket names, unless that is a celebration, a chat or the member.
-const neutral = new RegExp(any(...Object.values(words), ...Object.values(english), r`雑談|zatsu|お知らせ|告知|発表|記念|祝|めでた|歌|3d|live|ライブ|news|ぶいすぽ|vspo`), 'iu')
+const neutral = new RegExp(any(...Object.values(words), ...Object.values(english), r`雑談|zatsu|お知らせ|告知|発表|記念|祝|めでた|歌|karaoke|凸待ち|3d|live|ライブ|news|ぶいすぽ|vspo`,
+  ...roster.map(member => clean(member.name_jp || member.id))), 'iu')
 function activity(text) {
   const label = text.match(/^\s*[【〖◤]([^】〗◢]*)/u)?.[1]
   return game.test(text) || (label?.trim() && !neutral.test(label))
 }
+
+// "#雀魂5周年記念" and "#わとめと2周年" name someone or something else, unlike the nickname in "#ひなーの6周年".
+const tagged = new RegExp(r`#(?!デビュー|活動|祝)([^\s#【】]*?[^\s#【】\d])${nth}[周週]年`, 'u')
+const starts = new Map(roster.map(member => [member.id, aliases(member).map(name => name.slice(0, 2))]))
 
 export function classify(title, { member_id = '', section = '' } = {}) {
   const text = clean(title)
@@ -70,7 +77,11 @@ export function classify(title, { member_id = '', section = '' } = {}) {
     if (/^3d|outfit/.test(type) && /(?:お披露目|3d化?|新衣[装裝]).{0,6}(?:決定|決ま)/.test(text)) return false // announcement
     if (own?.[type].test(text)) return true
     if ([...named.values()].some(other => other[type].test(text))) return false
-    if (['anniversary', 'new_outfit'].includes(type) && activity(text)) return false
+    const tag = type === 'anniversary' && text.match(tagged)?.[1]
+    if (tag && !starts.get(canonical(member_id))?.some(start => tag.startsWith(start))) return false
+    if (type === 'debut' && text.includes('エイプリルフール')) return false
+    if (type === 'new_outfit' && remade.test(text) && /歌枠|雑談|ざつだん/.test(text)) return false // an ordinary stream
+    if (type !== '3d_debut' && activity(text)) return false
     if (type === 'birthday' && /誕生日おめでとう|(?:ちゃん|さん|くん|君|先輩|様)の?お?誕生日/.test(text) &&
       !/自分|私|わたし|俺/.test(text)) return false
     return heading[type].test(text) || (!side.test(text) && !game.test(text) && mentioned[type].test(text))
@@ -165,6 +176,7 @@ async function isShort(id, request, timeout) {
 }
 
 // Archives are published after the stream ends, often past midnight. Prefer the real start.
+// Covers, highlights and other uploads under ten minutes are never a main event.
 async function startOf(id, request, timeout, report) {
   try {
     const response = await request('https://www.youtube.com/watch?v=' + id, { signal: AbortSignal.timeout(timeout) })
@@ -172,7 +184,8 @@ async function startOf(id, request, timeout, report) {
     const page = await response.text()
     const start = page.match(/"startTimestamp":"([^"]+)"/)?.[1]
     if (!start && !page.includes('"videoDetails"')) throw Error('No video details') // consent or robot check
-    return start && { date: japanDay(start), waiting: Date.parse(start) > Date.now() }
+    const seconds = Number(page.match(/"lengthSeconds":"(\d+)"/)?.[1] ?? 0) // 0 while live or scheduled
+    return { date: start && japanDay(start), skip: Date.parse(start) > Date.now() || (seconds > 0 && seconds < 600) }
   } catch (error) {
     report.unverified_dates.push({ video_id: id, reason: error.message })
   }
@@ -242,8 +255,8 @@ export async function run(args, {
             .filter(type => !seen.has(key({ ...item, type })) && !once.has(member_id + ':' + type))
           if (!types.length || (backfill && await isShort(video_id, request, timeout))) continue
           const start = await startOf(video_id, request, timeout, report)
-          if (start?.waiting) continue
-          if (start) item.date = start.date
+          if (start?.skip) continue
+          if (start?.date) item.date = start.date
           for (const type of types) {
             batch.push({ ...item, type })
           }
