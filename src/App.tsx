@@ -9,12 +9,15 @@ import {
   type CSSProperties,
 } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import confetti from 'canvas-confetti'
 import { BackgroundParticles } from './components/BackgroundParticles'
 import { CountdownDisplay } from './components/CountdownDisplay'
+import { TodayCelebration } from './components/TodayCelebration'
 import { EventModal } from './components/EventModal'
 import { LeftSidebar } from './components/LeftSidebar'
 import { RightSidebar } from './components/RightSidebar'
+import { BorderBeam } from './components/BorderBeam'
+import { GooeySegmented, type GooeyOption } from './components/Gooey'
+import { RevealImage } from './components/RevealImage'
 import { AboutModal } from './components/AboutModal'
 import { EventActionModal, type EventPreview } from './components/EventActionModal'
 
@@ -30,10 +33,13 @@ import {
   getAllUpcomingEvents,
   getEventMemberId,
   getYearTimelinePercent,
+  getJSTDayStart,
   getJSTWallClockParts,
+  isEventToday,
   resolveEventToNextOccurrence,
   type VspoEvent,
 } from './utils/dateUtils'
+import { fireCelebration } from './utils/celebration'
 import {
   formatEventTitle,
   getMemberName,
@@ -50,11 +56,17 @@ import {
 const UI_LANG_STORAGE_KEY = 'vspo_ui_lang'
 const WELCOME_SEEN_KEY = 'vspo_welcome_seen'
 
+const LANGUAGE_OPTIONS: readonly GooeyOption<UiLang>[] = [
+  { value: 'jp', label: '日本語' },
+  { value: 'en', label: 'English' },
+  { value: 'zh', label: '中文' },
+]
+
 function parseStoredUiLang(raw: string | null): UiLang | null {
   if (raw == null) return null
   const v = raw.trim()
   if (v === 'jp' || v === 'ja') return 'jp'
-  if (v === 'zh' || v === 'zh-TW' || v === 'zh-Hant') return 'jp'
+  if (v === 'zh' || v === 'zh-TW' || v === 'zh-Hant') return 'zh'
   if (v === 'en') return 'en'
   return null
 }
@@ -81,36 +93,6 @@ function eventVisualKey(e: VspoEvent) {
 
 function normalizeSecureImageUrl(url: string): string {
   return url.trim().replace(/^http:\/\//i, 'https://')
-}
-
-function fireCountdownCelebration(
-  memberColor: string,
-) {
-  const duration = 3000
-  const end = Date.now() + duration
-  const colors = ['#ba55d3', '#ff69b4', '#87cefa', memberColor]
-  let frameId = 0
-
-  ;(function frame() {
-    confetti({
-      particleCount: 5,
-      angle: 60,
-      spread: 55,
-      origin: { x: 0, y: 0.7 },
-      colors,
-    })
-    confetti({
-      particleCount: 5,
-      angle: 120,
-      spread: 55,
-      origin: { x: 1, y: 0.7 },
-      colors,
-    })
-    if (Date.now() < end) {
-      frameId = window.requestAnimationFrame(frame)
-    }
-  })()
-  return () => window.cancelAnimationFrame(frameId)
 }
 
 function EventTitleAvatar({
@@ -186,6 +168,13 @@ function App() {
 
   const currentEvent: VspoEvent | null =
     events.length > 0 ? events[currentIndex]! : null
+
+  // Sorted by date, so today's events are also the default selection.
+  const todayEvents = useMemo(
+    () => events.filter((event) => isEventToday(event, nowTime)),
+    [events, nowTime],
+  )
+  const isShowingToday = currentEvent !== null && todayEvents.includes(currentEvent)
 
   const tachieSrc = useMemo(() => {
     if (!currentEvent) return null
@@ -293,53 +282,54 @@ function App() {
     return () => document.removeEventListener('mousedown', onPointerDown)
   }, [settingsOpen])
 
-  const targetTime = currentEvent?.date.getTime() ?? 0
-  const currentEventKey = currentEvent ? eventVisualKey(currentEvent) : ''
-  const celebrationColor = currentEvent?.member.themeColor ?? '#64748b'
-  const countdownRef = useRef({ targetTime: 0, previous: 0, done: true, color: '' })
-
+  const jstDayRef = useRef(getJSTDayStart(nowTime))
+  // Read through a ref, so toggling sound does not cut a running celebration short.
+  const soundEnabledRef = useRef(soundEnabled)
   useEffect(() => {
-    const remaining = targetTime - Date.now()
-    countdownRef.current = {
-      targetTime, previous: remaining, done: remaining <= 0, color: celebrationColor,
-    }
-  }, [targetTime, currentEventKey, celebrationColor])
+    soundEnabledRef.current = soundEnabled
+  }, [soundEnabled])
 
   useEffect(() => {
     let cancelCelebration: (() => void) | undefined
-    const checkCountdown = (time: number) => {
-      const countdown = countdownRef.current
-      if (countdown.done) return
-      const remaining = countdown.targetTime - time
-      if (remaining <= 0) {
-        countdown.done = true
-        if (countdown.previous > 0 && remaining >= -2000) {
-          playCelebrateSound(soundEnabled)
-          if (vfxEnabled) cancelCelebration = fireCountdownCelebration(countdown.color)
+    // Both timers go through this ref, so each JST midnight is handled only once.
+    const checkDayRollover = (time: number) => {
+      const dayStart = getJSTDayStart(time)
+      const previousDay = jstDayRef.current
+      if (dayStart === previousDay) return
+      jstDayRef.current = dayStart
+      // Celebrate a live crossing only, not a page woken up later in the day.
+      if (dayStart > previousDay && time - dayStart <= 2000) {
+        const started = getAllUpcomingEvents(new Date(time)).find((event) => isEventToday(event, time))
+        if (started) {
+          playCelebrateSound(soundEnabledRef.current)
+          if (vfxEnabled) {
+            cancelCelebration?.()
+            cancelCelebration = fireCelebration(started.member.themeColor)
+          }
         }
-        // Handle crossing before refreshing events, avoiding a midnight timer race.
-        setNowTime(time)
       }
-      countdown.previous = remaining
+      // Go to today's event, or the next one, whatever was being browsed.
+      setSelectedEventKey(null)
+      setNowTime(time)
     }
     const refresh = () => {
       const time = Date.now()
-      checkCountdown(time)
+      checkDayRollover(time)
       setNowTime(time)
     }
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') refresh()
     }
     const minuteId = window.setInterval(refresh, 60_000)
-    const countdownId = window.setInterval(() => checkCountdown(Date.now()), 250)
+    const rolloverId = window.setInterval(() => checkDayRollover(Date.now()), 250)
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       window.clearInterval(minuteId)
-      window.clearInterval(countdownId)
+      window.clearInterval(rolloverId)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       cancelCelebration?.()
     }
-  }, [soundEnabled, vfxEnabled])
+  }, [vfxEnabled])
 
   useEffect(() => {
     if (!isSlideshowActive || events.length < 2 || pauseSlideshowForModal) return
@@ -362,6 +352,12 @@ function App() {
     if (events.length === 0) return
     click()
     setSelectedEventKey(eventVisualKey(events[(currentIndex + 1) % events.length]!))
+    resetSlideshowDelay()
+  }
+
+  const handleSelectToday = (event: VspoEvent) => {
+    click()
+    setSelectedEventKey(eventVisualKey(event))
     resetSlideshowDelay()
   }
 
@@ -423,8 +419,8 @@ function App() {
         type="button"
         onClick={toggleLeftSidebar}
         className={`fixed top-1/2 z-[80] -translate-y-1/2 transform-gpu rounded-r-md border border-l-0 border-slate-600 bg-slate-800/80 p-2 transition-[left,transform,colors] duration-300 ease-in-out hover:bg-slate-700 active:scale-95 ${
-          isLeftOpen ? 'left-80 max-md:left-[85vw] max-md:max-w-[400px]' : 'left-0'
-        }`}
+          isLeftOpen ? 'left-80 max-md:left-[min(85vw,400px)]' : 'left-0'
+        } ${isRightOpen ? 'max-md:hidden' : ''}`}
         aria-label={isLeftOpen ? tr('leftSidebar.close') : tr('app.archive')}
       >
         {isLeftOpen ? '◀' : '▶'}
@@ -528,9 +524,9 @@ function App() {
                   }}
                 />
                 <div className="relative z-10 h-[min(88vh,920px)] w-[min(85vw,760px)] max-h-full max-w-full shrink-0">
-                  <img
+                  <RevealImage
+                    wrapperClassName="absolute inset-0"
                     src={tachieSrc}
-                    alt=""
                     decoding="async"
                     fetchPriority="low"
                     className="member-tachie-mask absolute inset-0 h-full w-full object-contain object-center opacity-[0.25] select-none brightness-[1.15] contrast-110 drop-shadow-[0_0_15px_rgba(255,255,255,0.3)]"
@@ -549,7 +545,7 @@ function App() {
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/70 to-black/30 transition-opacity duration-500 ease-in-out" />
         </div>
 
-        <main className="relative z-20 flex min-h-0 w-full flex-1 flex-col items-center justify-center bg-transparent px-6 pb-24 md:pb-28 text-white">
+        <main className="relative z-20 flex min-h-0 w-full flex-1 flex-col items-center justify-center bg-transparent px-6 pb-28 text-white">
         <div
           className={`fixed right-3 top-3 z-[62] transition-opacity duration-500 md:right-5 md:top-4 ${immersiveHidden}`}
           ref={settingsPanelRef}
@@ -579,38 +575,15 @@ function App() {
                 <p className="mb-1.5 text-xs text-white/55">
                   {tr('settings.language')}
                 </p>
-                <div className="grid grid-cols-2 gap-1 rounded-lg bg-white/5 p-0.5">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      click()
-                      setUiLang('jp')
-                    }}
-                    className={`rounded-md py-1.5 text-center text-xs font-semibold transition-transform transition-colors active:scale-95 ${
-                      uiLang === 'jp'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-white/60 hover:text-white'
-                    }`}
-                  >
-                    JP
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      click()
-                      setUiLang('en')
-                    }}
-                    className={`rounded-md py-1.5 text-center text-xs font-semibold transition-transform transition-colors active:scale-95 ${
-                      uiLang === 'en'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-white/60 hover:text-white'
-                    }`}
-                  >
-                    EN
-                  </button>
-                </div>
+                <GooeySegmented
+                  label={tr('settings.language')}
+                  options={LANGUAGE_OPTIONS}
+                  value={uiLang}
+                  onChange={(lang) => {
+                    click()
+                    setUiLang(lang)
+                  }}
+                />
               </div>
               <button
                 type="button"
@@ -662,7 +635,7 @@ function App() {
         <button
           type="button"
           onClick={handlePrev}
-          className="fixed left-0 top-0 bottom-20 z-30 w-16 max-w-[10%] cursor-pointer group border-0 bg-transparent p-0 transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 focus-visible:ring-inset"
+          className="fixed left-0 top-0 bottom-28 z-30 md:bottom-20 w-16 max-w-[10%] cursor-pointer group border-0 bg-transparent p-0 transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 focus-visible:ring-inset"
           aria-label={tr('app.prevEvent')}
         >
           <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-4xl md:text-5xl text-white/0 group-hover:text-white/40 group-hover:drop-shadow-[0_0_12px_rgba(34,211,238,0.5)] transition-all duration-300 group-hover:scale-105">
@@ -673,15 +646,32 @@ function App() {
 
         {/* 倒數＋標題：與立繪同軸置中（Hololive 式全畫面中央） */}
         <div
-          key={eventVisualKey(currentEvent)}
+          // One key for all of today's events keeps focus on the switch buttons.
+          key={isShowingToday ? 'today' : eventVisualKey(currentEvent)}
           className="relative z-30 flex flex-col items-center justify-center gap-6 [pointer-events:auto]"
         >
-          <CountdownDisplay
-            targetDate={currentEvent.date}
-            format={timeFormat}
-            className="animate-fade-in-up"
-            uiLang={uiLang}
-          />
+          {/* 倒數主卡外框：絕對定位，不影響倒數數字的排版 */}
+          <div
+            className="pointer-events-none absolute -inset-x-2.5 -inset-y-5 -z-10 rounded-3xl border border-white/10 bg-black/20 md:-inset-x-14 md:-inset-y-7"
+            aria-hidden
+          >
+            <BorderBeam color={glowHex} animated={vfxEnabled} />
+          </div>
+          {isShowingToday ? (
+            <TodayCelebration
+              event={currentEvent}
+              todayEvents={todayEvents}
+              onSelect={handleSelectToday}
+              uiLang={uiLang}
+            />
+          ) : (
+            <CountdownDisplay
+              targetDate={currentEvent.date}
+              format={timeFormat}
+              className="animate-fade-in-up"
+              uiLang={uiLang}
+            />
+          )}
 
           {/* 可点击的事件标题 */}
           <button
@@ -690,13 +680,14 @@ function App() {
               click()
               setIsEventModalOpen(true)
             }}
-            className="mt-4 inline-flex animate-fade-in-up cursor-pointer items-center gap-3 text-center text-3xl font-bold transition-transform hover:text-cyan-400 active:scale-95"
+            className="mt-4 inline-flex animate-fade-in-up cursor-pointer items-center gap-3 text-center text-xl font-bold [text-wrap:balance] transition-transform sm:text-2xl md:text-3xl hover:text-cyan-400 active:scale-95"
             style={{
               animationDelay: '80ms',
               textShadow: `0 0 36px ${themeColor}aa, 0 2px 14px rgba(0,0,0,0.9)`,
             }}
           >
             <EventTitleAvatar
+              key={currentMember.id}
               imageUrl={currentMember.image_url}
               name={getMemberName(currentMember, uiLang)}
               themeColor={themeColor}
@@ -724,7 +715,7 @@ function App() {
         <button
           type="button"
           onClick={handleNext}
-          className="fixed right-0 top-0 bottom-20 z-30 w-16 max-w-[10%] cursor-pointer group border-0 bg-transparent p-0 transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 focus-visible:ring-inset"
+          className="fixed right-0 top-0 bottom-28 z-30 md:bottom-20 w-16 max-w-[10%] cursor-pointer group border-0 bg-transparent p-0 transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 focus-visible:ring-inset"
           aria-label={tr('app.nextEvent')}
         >
           <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-4xl md:text-5xl text-white/0 group-hover:text-white/40 group-hover:drop-shadow-[0_0_12px_rgba(34,211,238,0.5)] transition-all duration-300 group-hover:scale-105">
@@ -734,16 +725,16 @@ function App() {
         ) : null}
 
         {/* Bottom Navigation */}
-        <div className="fixed bottom-4 left-0 right-0 z-30 flex w-full items-center justify-between px-8">
+        <div className="fixed bottom-4 left-0 right-0 z-30 grid w-full grid-cols-6 items-center gap-2 px-4 md:flex md:justify-between md:px-8">
           {/* 左下角 - 左側群組 */}
-          <div className="flex items-center gap-2">
+          <div className="contents md:flex md:items-center md:gap-2">
             {/* スライド開關 */}
             <button
               onClick={() => {
                 click()
                 setIsSlideshowActive((prev) => !prev)
               }}
-              className={`backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 shadow-lg hover:shadow-xl hover:border-cyan-500/50 hover:text-cyan-100 active:scale-95 ${
+              className={`max-md:order-1 max-md:col-span-2 max-md:min-h-9 max-md:px-1 max-md:text-xs whitespace-nowrap backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 shadow-lg hover:shadow-xl hover:border-cyan-500/50 hover:text-cyan-100 active:scale-95 ${
                 isSlideshowActive
                   ? 'bg-cyan-600/80 border-cyan-400/50'
                   : 'bg-white/10 hover:bg-white/20'
@@ -755,7 +746,8 @@ function App() {
             {/* 單位切換 */}
             <button
               onClick={toggleTimeFormat}
-              className="bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 hover:border-cyan-500/50 hover:text-cyan-100 shadow-lg hover:shadow-xl active:scale-95"
+              disabled={isShowingToday}
+              className="disabled:cursor-default disabled:opacity-40 max-md:order-3 max-md:col-span-2 max-md:min-h-9 max-md:px-1 max-md:text-xs whitespace-nowrap bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 hover:border-cyan-500/50 hover:text-cyan-100 shadow-lg hover:shadow-xl active:scale-95"
               title={tr('app.timeToggleTitle')}
             >
               {timeFormat === 'dhms'
@@ -771,21 +763,21 @@ function App() {
               setIsQuizOpen(true)
               setQuizSessionId((id) => id + 1)
             }}
-            className={`bg-indigo-600/20 border border-indigo-500/50 hover:bg-indigo-500/40 text-indigo-300 hover:text-white px-8 py-2.5 rounded-full backdrop-blur-md transition-all duration-300 shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_25px_rgba(99,102,241,0.6)] font-bold tracking-widest uppercase active:scale-95 ${immersiveHidden}`}
+            className={`max-md:order-2 max-md:col-span-4 max-md:px-2 max-md:py-2 whitespace-nowrap bg-indigo-600/20 border border-indigo-500/50 hover:bg-indigo-500/40 text-indigo-200 hover:text-white px-8 py-2.5 rounded-full backdrop-blur-md transition-all duration-300 shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_25px_rgba(99,102,241,0.6)] font-bold tracking-widest uppercase active:scale-95 ${immersiveHidden}`}
           >
             {tr('app.quiz')}
           </button>
 
           {/* 右下角 - 右側群組 */}
           {!isRightOpen ? (
-          <div className="flex items-center gap-2">
+          <div className="contents md:flex md:items-center md:gap-2">
             {/* 一覧 */}
             <button
               onClick={() => {
                 click()
                 setIsEventModalOpen(true)
               }}
-              className="bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 hover:border-cyan-500/50 hover:text-cyan-100 shadow-lg hover:shadow-xl active:scale-95"
+              className="max-md:order-3 max-md:col-span-2 max-md:min-h-9 max-md:px-1 max-md:text-xs whitespace-nowrap bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 hover:border-cyan-500/50 hover:text-cyan-100 shadow-lg hover:shadow-xl active:scale-95"
             >
               {tr('nav.eventsList')}
             </button>
@@ -796,7 +788,7 @@ function App() {
                 setIsTimelineOpen(true)
                 setHasOpenedTimeline(true)
               }}
-              className="bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 hover:border-cyan-500/50 hover:text-cyan-100 shadow-lg hover:shadow-xl active:scale-95"
+              className="max-md:order-3 max-md:col-span-2 max-md:min-h-9 max-md:px-1 max-md:text-xs whitespace-nowrap bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white px-3 py-1.5 text-sm rounded-full font-semibold transition-all duration-300 border border-white/5 hover:border-cyan-500/50 hover:text-cyan-100 shadow-lg hover:shadow-xl active:scale-95"
             >
               {tr('nav.timeline')}
             </button>
@@ -826,7 +818,9 @@ function App() {
           <button
             type="button"
             onClick={toggleRightSidebar}
-            className="absolute left-0 top-1/2 z-[70] -translate-x-full -translate-y-1/2 rounded-l-md border border-r-0 border-slate-600 bg-slate-800/80 p-2 transition-transform transition-colors hover:bg-slate-700 active:scale-95"
+            className={`absolute left-0 top-1/2 z-[70] -translate-x-full -translate-y-1/2 rounded-l-md border border-r-0 border-slate-600 bg-slate-800/80 p-2 transition-transform transition-colors hover:bg-slate-700 active:scale-95 ${
+              isLeftOpen ? 'max-md:hidden' : ''
+            }`}
             aria-label={isRightOpen ? tr('rightSidebar.close') : tr('app.calendar')}
           >
             {isRightOpen ? '▶' : '◀'}
@@ -848,6 +842,8 @@ function App() {
       <EventModal
         events={events}
         nowTime={nowTime}
+        onPreview={setPreview}
+        vfxEnabled={vfxEnabled}
         isOpen={isEventModalOpen}
         onClose={handleEventModalClose}
         uiLang={uiLang}
@@ -860,6 +856,8 @@ function App() {
           isOpen={isTimelineOpen}
           onClose={handleTimelineClose}
           uiLang={uiLang}
+          nowTime={nowTime}
+          onPreview={setPreview}
         />}
         {quizSessionId > 0 && <QuizModal
           key={quizSessionId}

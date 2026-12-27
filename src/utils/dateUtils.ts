@@ -145,31 +145,44 @@ function startOfDay(d: Date) {
   return jstMidnight(year, monthIndex, day)
 }
 
+/** 該瞬間所屬日本日期的 00:00（毫秒） */
+export function getJSTDayStart(time: number): number {
+  return startOfDay(new Date(time)).getTime()
+}
+
+/** 活動日期是否就是 now 當下的日本日期（00:00:00～23:59:59） */
+export function isEventToday(event: VspoEvent, nowTime: number): boolean {
+  return getJSTDayStart(event.date.getTime()) === getJSTDayStart(nowTime)
+}
+
 function parseMonthDay(mmdd: string) {
   const [mm, dd] = mmdd.split('-').map((x) => Number(x))
   return { monthIndex: mm - 1, day: dd }
 }
 
 /** YYYY-MM-DD を JST 暦のその日 0 時として解釈 */
-function parseYmdToJstMidnight(ymd: string) {
+export function jstDateFromYmd(ymd: string): Date {
   const [yy, mm, dd] = ymd.split('-').map((x) => Number(x))
   return jstMidnight(yy, mm - 1, dd)
 }
 
+/** 當天整天（JST）都算本次，隔天 0 時才換到明年 */
 function nextOccurrenceFrom(nowInstant: Date, birthdayMmDd: string) {
   const { year } = getJSTWallClockParts(nowInstant)
   const { monthIndex, day } = parseMonthDay(birthdayMmDd)
   const thisYear = jstMidnight(year, monthIndex, day)
-  if (nowInstant.getTime() < thisYear.getTime()) return thisYear
+  if (startOfDay(nowInstant).getTime() <= thisYear.getTime()) return thisYear
   return jstMidnight(year + 1, monthIndex, day)
 }
 
-/** デビュー月日の次回記念日（JST 0 時基準） */
+/** デビュー月日の次回記念日（JST 当日いっぱいは当日扱い。デビュー当日は 0 周年なので翌年） */
 function nextAnniversaryOccurrenceFrom(nowInstant: Date, debut: Date): Date {
   const { monthIndex: dm, day: dd } = getJSTWallClockParts(debut)
   const { year } = getJSTWallClockParts(nowInstant)
   const thisYearAnniversary = jstMidnight(year, dm, dd)
-  if (nowInstant.getTime() < thisYearAnniversary.getTime())
+  const today = startOfDay(nowInstant).getTime()
+  const isDebutDay = today === debut.getTime()
+  if (!isDebutDay && today <= thisYearAnniversary.getTime())
     return thisYearAnniversary
   return jstMidnight(year + 1, dm, dd)
 }
@@ -192,7 +205,7 @@ export function resolveEventToNextOccurrence(
   }
 
   if (event.type === 'anniversary' && member.debut_date) {
-    const debut = parseYmdToJstMidnight(member.debut_date)
+    const debut = jstDateFromYmd(member.debut_date)
     const debutYear = getJSTWallClockParts(debut).year
     const next = startOfDay(nextAnniversaryOccurrenceFrom(now, debut))
     const years = Math.max(1, getJSTWallClockParts(next).year - debutYear)
@@ -220,7 +233,7 @@ export function getAllUpcomingEvents(now = getJSTNow()): VspoEvent[] {
 
     // Add anniversary event based on debut date
     if (member.debut_date) {
-      const debut = parseYmdToJstMidnight(member.debut_date)
+      const debut = jstDateFromYmd(member.debut_date)
       const debutYear = getJSTWallClockParts(debut).year
       const nextAnniversary = startOfDay(nextAnniversaryOccurrenceFrom(now, debut))
       const years = getJSTWallClockParts(nextAnniversary).year - debutYear

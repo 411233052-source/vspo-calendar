@@ -1,13 +1,19 @@
-import { memo, useCallback } from 'react'
+import { memo } from 'react'
 import type { RefObject } from 'react'
-import type { EventTypeFilter } from '../utils/eventModalUtils'
+import type { VspoEventType } from '../utils/dateUtils'
+import { EVENT_TYPE_FILTERS } from '../utils/eventModalUtils'
+import { getEventTypeLabel, getEventVisualMeta } from '../utils/eventVisuals'
 import type { UiLang } from '../utils/i18n'
-import { t } from '../utils/i18n'
+import { interpolate, t } from '../utils/i18n'
+import { GooeyChips } from './Gooey'
+import { MemberCombobox } from './MemberCombobox'
 
 type EventFilterBarProps = {
   uiLang: UiLang
   searchQuery: string
   onSearchQueryChange: (value: string) => void
+  selectedMemberIds: string[]
+  onToggleMember: (memberId: string) => void
   onScrollToCurrent: () => void
   sortAscending: boolean
   onToggleSort: () => void
@@ -18,14 +24,22 @@ type EventFilterBarProps = {
   selectedGens: string[]
   onToggleGeneration: (gen: string) => void
   onToggleAllGenerations: () => void
-  selectedType: 'all' | EventTypeFilter
-  onTypeFilterChange: (value: 'all' | EventTypeFilter) => void
+  selectedTypes: VspoEventType[]
+  onToggleType: (type: VspoEventType) => void
+  resultCount: number
+  hasActiveFilters: boolean
+  onClearFilters: () => void
 }
+
+const TOOL_BUTTON_CLASS =
+  'flex h-10 min-w-10 items-center justify-center whitespace-nowrap rounded-lg border border-slate-600 bg-slate-800/90 px-3 text-sm font-semibold text-white/90 transition-transform hover:bg-slate-700 active:scale-95'
 
 function EventFilterBarInner({
   uiLang,
   searchQuery,
   onSearchQueryChange,
+  selectedMemberIds,
+  onToggleMember,
   onScrollToCurrent,
   sortAscending,
   onToggleSort,
@@ -36,92 +50,67 @@ function EventFilterBarInner({
   selectedGens,
   onToggleGeneration,
   onToggleAllGenerations,
-  selectedType,
-  onTypeFilterChange,
+  selectedTypes,
+  onToggleType,
+  resultCount,
+  hasActiveFilters,
+  onClearFilters,
 }: EventFilterBarProps) {
   const tr = (key: string) => t(uiLang, key)
-  const genSummary = `${selectedGens.length}/${allGenerations.length}`
-
-  const handleGenMenuToggle = useCallback(() => {
-    onGenDropdownOpenChange(!isGenDropdownOpen)
-  }, [isGenDropdownOpen, onGenDropdownOpenChange])
+  const sortLabel = tr(sortAscending ? 'eventModal.sortTitleAsc' : 'eventModal.sortTitleDesc')
+  const typeOptions = EVENT_TYPE_FILTERS.map((type) => ({
+    value: type,
+    label: (
+      <>
+        <span aria-hidden>{getEventVisualMeta(type).icon}</span>
+        <span className="truncate">{getEventTypeLabel(type, uiLang)}</span>
+      </>
+    ),
+  }))
 
   return (
-    <div className="relative z-[50] flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3 md:px-6 md:pb-4">
-      <label htmlFor="event-modal-search" className="sr-only">
-        {tr('eventModal.searchLabel')}
-      </label>
-      <input
-        id="event-modal-search"
-        type="search"
-        value={searchQuery}
-        onChange={(e) => onSearchQueryChange(e.target.value)}
-        placeholder={tr('eventModal.searchPlaceholder')}
-        className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-2 text-sm text-white outline-none ring-sky-500/40 placeholder:text-white/35 focus:border-sky-500/50 focus:ring-2"
-        autoComplete="off"
-      />
+    <div className="relative z-[50] flex shrink-0 flex-col gap-2.5 px-4 pb-3 md:px-6 md:pb-4">
+      <div className="relative z-10 flex flex-wrap items-start gap-2">
+        <MemberCombobox
+          uiLang={uiLang}
+          query={searchQuery}
+          onQueryChange={onSearchQueryChange}
+          selectedIds={selectedMemberIds}
+          onToggleMember={onToggleMember}
+        />
 
-      <button
-        type="button"
-        onClick={onScrollToCurrent}
-        className="rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-2 text-sm text-white/85 transition-transform hover:bg-slate-700/90 active:scale-95"
-        title="Scroll to current event"
-        aria-label="Scroll to current event"
-      >
-        ◎
-      </button>
-
-      <button
-        type="button"
-        onClick={onToggleSort}
-        className="rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-2 text-sm font-semibold text-white/85 transition-transform hover:bg-slate-700/90 active:scale-95"
-        title={
-          sortAscending
-            ? tr('eventModal.sortTitleAsc')
-            : tr('eventModal.sortTitleDesc')
-        }
-      >
-        ↑↓
-      </button>
-
-      <div className="relative" ref={genDropdownRef}>
-        <button
-          type="button"
-          onClick={handleGenMenuToggle}
-          className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white/85 transition-transform hover:bg-slate-800 active:scale-95"
-        >
-          {tr('eventModal.gen')} ({genSummary})
-        </button>
-        {isGenDropdownOpen ? (
-          <div
-            className="absolute top-full right-0 z-10 mt-2 flex w-full min-w-[200px] flex-col gap-1 rounded-md border border-slate-700 bg-slate-900 p-1 opacity-100 shadow-2xl"
-            style={{ backgroundColor: '#0f172a' }}
+        <div className="relative" ref={genDropdownRef}>
+          <button
+            type="button"
+            onClick={() => onGenDropdownOpenChange(!isGenDropdownOpen)}
+            aria-expanded={isGenDropdownOpen}
+            className={TOOL_BUTTON_CLASS}
           >
-            <button
-              type="button"
-              onClick={onToggleAllGenerations}
-              className={`w-full rounded-md px-3 py-1.5 text-left text-xs font-semibold transition-transform transition-colors active:scale-[0.98] ${
-                selectedGens.length === allGenerations.length
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-slate-700 text-white/90 hover:!bg-slate-700'
-              }`}
-            >
-              {selectedGens.length === allGenerations.length
-                ? tr('eventModal.deselectAllGen')
-                : tr('eventModal.selectAllGen')}
-            </button>
-            <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+            {tr('eventModal.gen')} ({selectedGens.length}/{allGenerations.length})
+          </button>
+          {isGenDropdownOpen ? (
+            <div className="absolute left-0 top-full z-10 mt-1.5 flex w-56 flex-col gap-1 rounded-lg border border-slate-600 bg-slate-900 p-1 shadow-2xl md:left-auto md:right-0">
+              <button
+                type="button"
+                onClick={onToggleAllGenerations}
+                className="w-full rounded-md px-3 py-2 text-left text-xs font-semibold text-cyan-200 hover:bg-slate-700"
+              >
+                {selectedGens.length === allGenerations.length
+                  ? tr('eventModal.deselectAllGen')
+                  : tr('eventModal.selectAllGen')}
+              </button>
               {allGenerations.map((gen) => {
                 const isSelected = selectedGens.includes(gen)
                 return (
                   <button
                     type="button"
                     key={gen}
+                    aria-pressed={isSelected}
                     onClick={() => onToggleGeneration(gen)}
-                    className={`w-full rounded-md px-3 py-1.5 text-left text-xs transition-transform transition-colors active:scale-[0.98] ${
+                    className={`w-full rounded-md px-3 py-2 text-left text-xs transition-colors ${
                       isSelected
-                        ? 'bg-sky-600 text-white hover:!bg-sky-600'
-                        : 'bg-slate-700 text-white/85 hover:!bg-slate-700'
+                        ? 'bg-sky-700 text-white'
+                        : 'bg-slate-800 text-white/90 hover:bg-slate-700'
                     }`}
                   >
                     {gen}
@@ -129,26 +118,52 @@ function EventFilterBarInner({
                 )
               })}
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleSort}
+          className={TOOL_BUTTON_CLASS}
+          title={sortLabel}
+          aria-label={sortLabel}
+        >
+          ↑↓
+        </button>
+
+        <button
+          type="button"
+          onClick={onScrollToCurrent}
+          className={TOOL_BUTTON_CLASS}
+          title={tr('eventModal.scrollToCurrent')}
+          aria-label={tr('eventModal.scrollToCurrent')}
+        >
+          ◎
+        </button>
       </div>
 
-      <label className="sr-only" htmlFor="event-type-select">
-        {tr('eventModal.typeLabel')}
-      </label>
-      <select
-        id="event-type-select"
-        value={selectedType}
-        onChange={(e) => {
-          const val = e.target.value as 'all' | EventTypeFilter
-          onTypeFilterChange(val)
-        }}
-        className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white/90 outline-none focus:border-sky-500/50 focus:ring-2 focus:ring-sky-500/30"
-      >
-        <option value="all">{tr('eventModal.all')}</option>
-        <option value="birthday">{tr('eventModal.birthday')}</option>
-        <option value="anniversary">{tr('eventModal.anniversary')}</option>
-      </select>
+      <GooeyChips
+        label={tr('eventModal.typeLabel')}
+        options={typeOptions}
+        selected={selectedTypes}
+        onToggle={onToggleType}
+        gridClassName="grid-cols-6 sm:grid-cols-5 [&>*]:col-span-2 sm:[&>*]:col-span-1 [&>*:nth-child(n+4)]:col-span-3 sm:[&>*:nth-child(n+4)]:col-span-1"
+      />
+
+      <div className="flex min-h-7 items-center justify-between gap-3 text-xs text-white/70">
+        <span aria-live="polite">
+          {interpolate(tr('eventModal.resultCount'), { n: resultCount })}
+        </span>
+        {hasActiveFilters ? (
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="min-h-7 rounded-md border border-cyan-400/40 px-2.5 font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/15 hover:text-white"
+          >
+            {tr('eventModal.clearFilters')}
+          </button>
+        ) : null}
+      </div>
     </div>
   )
 }

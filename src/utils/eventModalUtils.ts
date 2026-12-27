@@ -2,16 +2,120 @@ import {
   getEventMemberId,
   getJSTWallClockParts,
   jstMidnight,
+  jstDateFromYmd,
+  members,
   type VspoEvent,
+  type VspoEventType,
 } from './dateUtils'
 import {
   formatEventListDate,
   getMemberName,
+  interpolate,
   t,
   type UiLang,
 } from './i18n'
+import { getEventTypeLabel } from './eventVisuals'
+import { memberSearchTerms, normalizeSearchText } from './memberSearch'
+import { streams, type StreamRecord } from './streams'
 
-export type EventTypeFilter = 'birthday' | 'anniversary'
+export const EVENT_TYPE_FILTERS: readonly VspoEventType[] = [
+  'birthday',
+  'anniversary',
+  'new_outfit',
+  '3d_debut',
+  'debut',
+]
+
+/** 一覽中的一筆：未來活動，或附帶影片的過去紀錄 */
+export type EventListItem = {
+  event: VspoEvent
+  stream?: StreamRecord
+}
+
+export type EventListFilters = {
+  query: string
+  memberIds: readonly string[]
+  types: readonly VspoEventType[]
+  generations: readonly string[]
+}
+
+/** 週年紀念卡片：1 週年與每 5 週年視為重大紀念 */
+export function isMilestoneEvent(event: VspoEvent): boolean {
+  const years = event.years ?? 0
+  return event.type === 'anniversary' && years > 0 && (years === 1 || years % 5 === 0)
+}
+
+/** 這三類沒有「下一次」日期，只存在於正式直播紀錄 */
+const ARCHIVE_ONLY_TYPES: ReadonlySet<VspoEventType> = new Set([
+  'new_outfit',
+  '3d_debut',
+  'debut',
+])
+
+const memberById = new Map(members.map((member) => [member.id, member]))
+
+const ARCHIVE_ITEMS: readonly EventListItem[] = streams
+  .flatMap((stream) => {
+    const member = memberById.get(stream.member_id)
+    if (!member || !stream.video_id || !ARCHIVE_ONLY_TYPES.has(stream.type)) return []
+    const event: VspoEvent = {
+      type: stream.type,
+      date: jstDateFromYmd(stream.date),
+      member,
+      memberId: member.id,
+    }
+    return [{ event, stream }]
+  })
+  .sort((a, b) => b.event.date.getTime() - a.event.date.getTime())
+
+/**
+ * 沒有篩選時只列未來活動；選了成員或新衣裝／3D／初配信時，再加上過去紀錄。
+ */
+export function filterEventItems(
+  upcoming: readonly VspoEvent[],
+  { query, memberIds, types, generations }: EventListFilters,
+  nowTime: number,
+  lang: UiLang,
+): { upcoming: VspoEvent[]; archive: EventListItem[] } {
+  const q = normalizeSearchText(query)
+  const matches = (event: VspoEvent, stream?: StreamRecord) =>
+    (memberIds.length === 0 || memberIds.includes(event.memberId)) &&
+    (types.length === 0 || types.includes(event.type)) &&
+    (generations.length === 0 || generations.includes(event.member.generation)) &&
+    (!q || eventSearchBlob(event, lang, stream?.title).includes(q))
+
+  const wantsArchive =
+    memberIds.length > 0 || types.some((type) => ARCHIVE_ONLY_TYPES.has(type))
+  return {
+    upcoming: upcoming
+      .filter((event) => matches(event))
+      .sort((a, b) => a.date.getTime() - b.date.getTime()),
+    archive: wantsArchive
+      ? ARCHIVE_ITEMS.filter(({ event, stream }) =>
+          event.date.getTime() <= nowTime && matches(event, stream))
+      : [],
+  }
+}
+
+export type EventListGroup = { key: string; label: string; items: EventListItem[] }
+
+export function groupArchiveByYear(
+  items: readonly EventListItem[],
+  lang: UiLang,
+): EventListGroup[] {
+  const byYear = new Map<number, EventListItem[]>()
+  for (const item of items) {
+    const { year } = getJSTWallClockParts(item.event.date)
+    const group = byYear.get(year)
+    if (group) group.push(item)
+    else byYear.set(year, [item])
+  }
+  return Array.from(byYear, ([year, group]) => ({
+    key: `past-${year}`,
+    label: interpolate(t(lang, 'eventModal.pastYear'), { year }),
+    items: group,
+  }))
+}
 
 export type EventSectionKey =
   | 'today'
@@ -111,23 +215,22 @@ export function groupEventsByTimelineWindow(
   return groups.filter((g) => g.events.length > 0)
 }
 
-export function eventSearchBlob(event: VspoEvent, lang: UiLang): string {
+export function eventSearchBlob(event: VspoEvent, lang: UiLang, title = ''): string {
   const { member, date, type, years } = event
   const y = years != null ? String(years) : ''
-  const nZh = member.name_zh ?? ''
   return [
-    member.name_jp,
-    member.name_en,
-    nZh,
+    ...memberSearchTerms(member),
     getMemberName(member, lang),
     member.generation,
     formatEventListDate(date, lang),
     String(getJSTWallClockParts(date).year),
     type,
+    getEventTypeLabel(type, lang),
     y,
+    title,
   ]
-    .join(' ')
-    .toLowerCase()
+    .map(normalizeSearchText)
+    .join('|')
 }
 
 /** 與 EventModal 卡片 key / scroll 錨點一致 */

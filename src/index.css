@@ -157,3 +157,180 @@ body {
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
 }
+
+/* ===== 微互動：Border Beam / Gooey / 圖片揭露 / 金屬徽章（自行以 CSS、SVG 實作） ===== */
+
+/* Border Beam：遮罩只露出 1.5px 邊框，內層光束以 transform 旋轉 */
+.border-beam {
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.7;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.border-beam::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 200%;
+  aspect-ratio: 1;
+  background: conic-gradient(
+    transparent 0 58%,
+    color-mix(in srgb, var(--beam-color) 25%, transparent) 72%,
+    var(--beam-color) 88%,
+    color-mix(in srgb, var(--beam-color) 45%, white) 92%,
+    transparent 97%
+  );
+  transform: translate(-50%, -50%);
+  animation: border-beam-spin 10s linear infinite;
+}
+
+.border-beam-static::before {
+  background: color-mix(in srgb, var(--beam-color) 45%, transparent);
+  animation: none;
+}
+
+@keyframes border-beam-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+/* Gooey：兩顆水滴以不同速度移動，由外層 SVG 濾鏡融合 */
+.goo-blob {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.goo-blob::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: #0369a1;
+}
+
+.goo-blob-lead {
+  transition: transform 0.32s cubic-bezier(0.3, 1.2, 0.4, 1);
+}
+
+.goo-blob-trail {
+  transition: transform 0.52s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.goo-blob-trail::before {
+  inset: 4px;
+}
+
+.goo-chip {
+  min-height: 2rem;
+  border-radius: 8px;
+  background: #0369a1;
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    transform 0.3s cubic-bezier(0.3, 1.2, 0.4, 1),
+    opacity 0.15s ease-out;
+}
+
+.goo-chip-on {
+  opacity: 1;
+  transform: none;
+}
+
+/* 圖片揭露：載入後由下往上展開 */
+@property --reveal {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 130%;
+}
+
+.reveal-media[data-status='loading'] {
+  opacity: 0;
+}
+
+.reveal-media[data-status='loaded'] {
+  -webkit-mask-image: linear-gradient(to top, #000 calc(var(--reveal) - 30%), transparent var(--reveal));
+  mask-image: linear-gradient(to top, #000 calc(var(--reveal) - 30%), transparent var(--reveal));
+  animation: media-reveal 0.9s cubic-bezier(0.22, 0.8, 0.3, 1) backwards;
+}
+
+@keyframes media-reveal {
+  from {
+    --reveal: 0%;
+    filter: blur(10px);
+  }
+  to {
+    --reveal: 130%;
+    filter: blur(0);
+  }
+}
+
+.reveal-placeholder {
+  background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.08) 50%, transparent 70%);
+  background-size: 200% 100%;
+  animation: reveal-shimmer 1.6s linear infinite;
+}
+
+@keyframes reveal-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+/* 重大週年徽章：液態金屬質感 */
+.liquid-metal {
+  color: #1e293b;
+  background: linear-gradient(110deg, #cbd5e1, #f8fafc 25%, #a5b4c8 45%, #f1f5f9 60%, #b8c4d6 80%, #cbd5e1);
+  background-size: 200% 100%;
+  animation: liquid-metal 7s linear infinite;
+}
+
+@keyframes liquid-metal {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* 系統「減少動態效果」：全部改為靜態呈現 */
+@media (prefers-reduced-motion: reduce) {
+  .border-beam::before {
+    background: color-mix(in srgb, var(--beam-color) 45%, transparent);
+    animation: none;
+  }
+
+  .goo-blob-lead,
+  .goo-blob-trail,
+  .goo-chip {
+    transition: none;
+  }
+
+  .reveal-media[data-status='loaded'],
+  .reveal-placeholder,
+  .liquid-metal,
+  .vspo-particle-drift,
+  .animate-fade-in,
+  .animate-fade-in-up,
+  .animate-pulse {
+    animation: none;
+  }
+}

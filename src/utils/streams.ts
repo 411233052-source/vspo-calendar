@@ -18,6 +18,13 @@ export function normalizeMemberId(rawId: string): string {
   return id
 }
 
+/** 自訂縮圖優先，否則使用 YouTube 縮圖 */
+export function getStreamThumbnailUrl(stream: StreamRecord): string {
+  const custom = stream.live_thumbnail?.trim()
+  if (custom) return custom.replace(/^http:\/\//i, 'https://')
+  return `https://img.youtube.com/vi/${stream.video_id}/mqdefault.jpg`
+}
+
 export const streams: StreamRecord[] = streamsData.map((stream) => {
   if (!isVspoEventType(stream.type)) throw new Error(`Invalid stream type: ${stream.type}`)
   return { ...stream, type: stream.type, member_id: normalizeMemberId(stream.member_id) }

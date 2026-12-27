@@ -3,7 +3,7 @@ import { Modal } from './Modal'
 import type { VspoEvent } from '../utils/dateUtils'
 import { getJSTWallClockParts } from '../utils/dateUtils'
 import { t, type UiLang } from '../utils/i18n'
-import { buildEventModalDateLabel, buildEventTitlePair, getEventVisualMeta } from '../utils/eventVisuals'
+import { buildEventModalDateLabel, buildEventTitlePair, getEventTypeLabel, getEventVisualMeta } from '../utils/eventVisuals'
 
 export type EventPreview = {
   event: VspoEvent
@@ -22,7 +22,8 @@ function previewTitle(preview: EventPreview, uiLang: UiLang): string {
 
 function PreviewContent({ preview, onClose, uiLang }: EventActionModalProps & { preview: EventPreview }) {
   const { event, video } = preview
-  const { icon, shortLabel: typeLabel } = getEventVisualMeta(event.type)
+  const { icon } = getEventVisualMeta(event.type)
+  const typeLabel = getEventTypeLabel(event.type, uiLang)
   const safeImageUrl = event.member.image_url.trim().replace(/^http:\/\//i, 'https://')
   const title = previewTitle(preview, uiLang)
   const videoId = video?.id

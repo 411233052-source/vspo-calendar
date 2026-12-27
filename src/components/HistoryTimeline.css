@@ -1,0 +1,240 @@
+/* 活動時間軸：vis-timeline 深色主題，全部限制在 .history-timeline 內 */
+.history-timeline {
+  container-type: inline-size;
+}
+
+.history-timeline .history-surface {
+  overflow: hidden;
+  border-radius: 12px;
+  outline: none;
+}
+
+.history-timeline .history-surface:focus-visible {
+  box-shadow: 0 0 0 2px #22d3ee;
+}
+
+.history-timeline .vis-timeline {
+  border: 1px solid #334155;
+  border-radius: 12px;
+  background: #0f172a;
+  font-family: inherit;
+}
+
+.history-timeline .vis-panel.vis-center,
+.history-timeline .vis-panel.vis-left,
+.history-timeline .vis-panel.vis-right,
+.history-timeline .vis-panel.vis-top,
+.history-timeline .vis-panel.vis-bottom,
+.history-timeline .vis-labelset .vis-label,
+.history-timeline .vis-foreground .vis-group {
+  border-color: #293548;
+}
+
+.history-timeline .vis-panel.vis-center {
+  cursor: grab;
+}
+
+.history-timeline .vis-panel.vis-left {
+  background: #0b1222;
+}
+
+.history-timeline .vis-panel .vis-shadow {
+  display: none;
+}
+
+/* 時間刻度 */
+.history-timeline .vis-time-axis .vis-text {
+  padding: 4px;
+  color: #cbd5e1;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.history-timeline .vis-time-axis .vis-text.vis-major {
+  color: #a5f3fc;
+  font-weight: 700;
+}
+
+.history-timeline .vis-time-axis .vis-grid.vis-minor {
+  border-color: rgb(51 65 85 / 0.4);
+}
+
+.history-timeline .vis-time-axis .vis-grid.vis-major {
+  border-color: rgb(71 85 105 / 0.9);
+}
+
+.history-timeline .vis-current-time {
+  width: 2px;
+  background-color: #22d3ee;
+}
+
+/* 列首 */
+.history-timeline .vis-labelset .vis-label {
+  color: #f1f5f9;
+}
+
+.history-timeline .vis-labelset .vis-label .vis-inner {
+  padding: 4px 10px 4px 8px;
+}
+
+.history-timeline .history-label {
+  display: flex;
+  height: 26px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.history-timeline .history-label-icon {
+  width: 26px;
+  font-size: 17px;
+  text-align: center;
+}
+
+.history-timeline .history-avatar {
+  width: 26px;
+  height: 26px;
+  max-width: none;
+  flex-shrink: 0;
+  border: 2px solid var(--history-member, #64748b);
+  border-radius: 9999px;
+  background: #1e293b;
+  object-fit: cover;
+}
+
+/* 項目：填色代表類型，底線代表成員 */
+.history-timeline .vis-item.vis-box {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.history-timeline .vis-item.vis-line,
+.history-timeline .vis-item.vis-dot {
+  display: none;
+}
+
+.history-timeline .vis-item .vis-item-content {
+  padding: 0;
+}
+
+.history-timeline .history-pill {
+  position: relative;
+  display: flex;
+  width: 28px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--history-type);
+  border-bottom: 4px solid var(--history-member);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--history-type) 34%, #0f172a);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.history-timeline .history-pill:has(.history-avatar) {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: none;
+}
+
+.history-timeline .history-pill .history-avatar {
+  width: 28px;
+  height: 28px;
+  border-color: var(--history-type);
+}
+
+.history-timeline .history-avatar + .history-icon {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  font-size: 11px;
+}
+
+.history-timeline .history-type-birthday {
+  --history-type: #f472b6;
+}
+
+.history-timeline .history-type-anniversary {
+  --history-type: #a78bfa;
+}
+
+.history-timeline .history-type-new_outfit {
+  --history-type: #34d399;
+}
+
+.history-timeline .history-type-3d_debut {
+  --history-type: #67e8f9;
+}
+
+.history-timeline .history-type-debut {
+  --history-type: #3b82f6;
+}
+
+.history-timeline .vis-item.vis-box:hover,
+.history-timeline .vis-item.vis-selected {
+  z-index: 3;
+}
+
+.history-timeline .vis-item.vis-box:hover .history-pill {
+  filter: brightness(1.25);
+}
+
+.history-timeline .vis-item.vis-selected .history-pill {
+  box-shadow: 0 0 0 2px #0f172a, 0 0 0 4px #fff;
+}
+
+.history-timeline .vis-item.vis-selected .history-pill:has(.history-avatar) {
+  border-radius: 9999px;
+}
+
+/* 提示框 */
+.history-timeline div.vis-tooltip {
+  width: max-content;
+  max-width: min(320px, calc(100% - 16px));
+  padding: 8px 10px;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  background: #020617;
+  color: #f1f5f9;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: normal;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+}
+
+.history-timeline .history-tip-date {
+  color: #a5f3fc;
+  font-size: 12px;
+}
+
+.history-timeline .history-tip-title {
+  overflow-wrap: anywhere;
+}
+
+/* 觸控裝置沒有滑鼠停留，直接點開詳情 */
+@media (hover: none) {
+  .history-timeline div.vis-tooltip {
+    display: none;
+  }
+}
+
+/* 窄版只留頭像；名稱仍保留給輔助技術 */
+@container (max-width: 639px) {
+  .history-timeline .vis-labelset .vis-label .vis-inner {
+    padding: 4px 5px;
+  }
+
+  .history-timeline .history-label-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

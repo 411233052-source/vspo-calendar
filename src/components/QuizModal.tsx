@@ -91,7 +91,7 @@ export function QuizModal({ isOpen, onClose, uiLang }: QuizModalProps) {
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-6">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
             {gameState === 'idle' && (
               <div className="flex min-h-[400px] flex-col items-center justify-center gap-8">
                 <div className="text-center">
@@ -152,9 +152,9 @@ export function QuizModal({ isOpen, onClose, uiLang }: QuizModalProps) {
             )}
 
             {gameState === 'playing' && currentQuestion && (
-              <div className="flex flex-col gap-6">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex flex-wrap items-center gap-6">
+              <div className="flex flex-col gap-4 sm:gap-6">
+                <div className="flex items-start justify-between gap-4 sm:items-center">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 sm:gap-6">
                     <div>
                       <div className="text-sm text-white/60">
                         {tr('quiz.score')}
@@ -183,7 +183,7 @@ export function QuizModal({ isOpen, onClose, uiLang }: QuizModalProps) {
                       </div>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="shrink-0 text-right">
                     <div className="text-sm text-white/60">
                       {tr('quiz.timeLeft')}
                     </div>
@@ -197,7 +197,7 @@ export function QuizModal({ isOpen, onClose, uiLang }: QuizModalProps) {
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-indigo-500/40 bg-gradient-to-br from-slate-700/80 via-slate-800/90 to-indigo-950/50 p-6 shadow-[0_0_40px_rgba(99,102,241,0.12)]">
+                <div className="rounded-2xl border border-indigo-500/40 bg-gradient-to-br from-slate-700/80 via-slate-800/90 to-indigo-950/50 p-4 sm:p-6 shadow-[0_0_40px_rgba(99,102,241,0.12)]">
                   <div className="mb-1 text-center text-[10px] font-bold uppercase tracking-[0.35em] text-indigo-300/80">
                     {questionTypeBadge(currentQuestion.question_type)}
                   </div>
@@ -206,7 +206,7 @@ export function QuizModal({ isOpen, onClose, uiLang }: QuizModalProps) {
                   </p>
                   {silhouetteMember ? (
                     <div className="mt-5 flex justify-center">
-                      <div className="h-32 w-32 overflow-hidden rounded-full sm:h-40 sm:w-40">
+                      <div className="h-32 w-32 overflow-hidden rounded-full">
                         <img
                           src={normalizeImageUrl(silhouetteMember.image_url)}
                           alt=""
@@ -236,7 +236,7 @@ export function QuizModal({ isOpen, onClose, uiLang }: QuizModalProps) {
                         type="button"
                         disabled={isAnswered}
                         onClick={() => handlePickMember(m.id)}
-                        className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-slate-600/50 bg-slate-700/40 p-4 transition-all duration-200 hover:border-slate-500 hover:bg-slate-700/70 active:scale-95 ${showWrongDim ? 'opacity-50' : ''
+                        className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-slate-600/50 bg-slate-700/40 p-3 sm:flex-row sm:gap-3 sm:p-4 transition-all duration-200 hover:border-slate-500 hover:bg-slate-700/70 active:scale-95 ${showWrongDim ? 'opacity-50' : ''
                           } ${showCorrectHighlight ? 'opacity-100' : ''}`}
                         style={
                           showCorrectHighlight

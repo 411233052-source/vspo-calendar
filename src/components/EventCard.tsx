@@ -1,23 +1,27 @@
-import { memo, useCallback, useState } from 'react'
-import type { VspoEvent } from '../utils/dateUtils'
+import { memo, useState } from 'react'
 import {
-  formatEventListDate,
-  getMemberName,
-  type UiLang,
-} from '../utils/i18n'
+  isMilestoneEvent,
+  type EventListItem,
+} from '../utils/eventModalUtils'
 import {
   buildEventTitlePair,
+  getEventTypeLabel,
   getEventVisualMeta,
 } from '../utils/eventVisuals'
+import { formatEventListDate, getMemberName, type UiLang } from '../utils/i18n'
+import { getStreamThumbnailUrl } from '../utils/streams'
+import { BorderBeam } from './BorderBeam'
+import { RevealImage } from './RevealImage'
 
 export type EventCardProps = {
-  event: VspoEvent
+  item: EventListItem
   isCurrent: boolean
   /** 穩定引用，由父層 useCallback 提供 */
-  onSelect: (event: VspoEvent) => void
+  onSelect: (item: EventListItem) => void
   uiLang: UiLang
   /** 與 getEventModalCardDomId(eventKey) 一致，供捲動錨定 */
   domId: string
+  beamAnimated: boolean
 }
 
 function isLightThemeColor(hex: string): boolean {
@@ -41,15 +45,13 @@ function EventCardAvatar({
 }) {
   const [hasImageError, setHasImageError] = useState(false)
   const normalizedImageUrl = imageUrl.trim().replace(/^http:\/\//i, 'https://')
-  const shouldShowImage = normalizedImageUrl.length > 0 && !hasImageError
-  const initial = displayName.charAt(0)
 
-  if (shouldShowImage) {
+  if (normalizedImageUrl.length > 0 && !hasImageError) {
     return (
       <img
         src={normalizedImageUrl}
         alt=""
-        className="h-8 w-8 shrink-0 rounded-full object-cover object-center ring-1 ring-white/15"
+        className="h-11 w-11 shrink-0 rounded-full object-cover object-center ring-1 ring-white/20"
         referrerPolicy="no-referrer"
         loading="lazy"
         decoding="async"
@@ -58,91 +60,98 @@ function EventCardAvatar({
     )
   }
 
-  const lightBg = isLightThemeColor(themeColor)
-
   return (
     <div
-      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold shadow-inner ring-1 ring-white/15 ${
-        lightBg
-          ? 'text-slate-900'
-          : 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.85)]'
+      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold ring-1 ring-white/20 ${
+        isLightThemeColor(themeColor) ? 'text-slate-900' : 'text-white'
       }`}
       style={{ backgroundColor: themeColor }}
       aria-hidden
     >
-      <span>{initial}</span>
+      {displayName.charAt(0)}
     </div>
   )
 }
 
 function EventCardInner({
-  event,
+  item,
   isCurrent,
   onSelect,
   uiLang,
   domId,
+  beamAnimated,
 }: EventCardProps) {
+  const { event, stream } = item
   const { member, date, type } = event
   const theme = member.themeColor
   const memberLabel = getMemberName(member, uiLang)
   const visual = getEventVisualMeta(type)
-  const { shortTitle, fullTitle } = buildEventTitlePair(event, uiLang)
-
-  const handleClick = useCallback(() => {
-    onSelect(event)
-  }, [onSelect, event])
+  const title = stream ? memberLabel : buildEventTitlePair(event, uiLang).fullTitle
+  const isMilestone = !stream && isMilestoneEvent(event)
 
   return (
-    <>
-      <button
-        type="button"
-        id={domId}
-        onClick={handleClick}
-        className={`group relative flex w-full overflow-hidden rounded-lg border border-white/10 bg-white/5 text-left transform-gpu transition-transform transition-colors transition-shadow duration-200 hover:-translate-y-1 hover:border-white/20 hover:bg-white/10 hover:shadow-lg hover:shadow-black/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500/80 active:scale-95 ${
-          isCurrent
-            ? 'ring-2 shadow-[0_0_15px_rgba(34,211,238,0.45)]'
-            : ''
-        }`}
-        style={
-          isCurrent
-            ? ({ '--tw-ring-color': theme } as { [k: string]: string })
-            : undefined
-        }
-      >
+    <button
+      type="button"
+      id={domId}
+      onClick={() => onSelect(item)}
+      className={`group relative flex w-full flex-col overflow-hidden rounded-xl border border-white/10 bg-white/5 text-left transition duration-200 motion-safe:hover:-translate-y-0.5 hover:border-white/25 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 motion-safe:active:scale-[0.98] ${
+        isCurrent ? 'ring-2' : ''
+      }`}
+      style={
+        isCurrent
+          ? ({ '--tw-ring-color': theme } as { [k: string]: string })
+          : undefined
+      }
+    >
+      {stream ? (
+        <RevealImage
+          wrapperClassName="relative aspect-video w-full overflow-hidden bg-slate-800"
+          className="h-full w-full object-cover"
+          src={getStreamThumbnailUrl(stream)}
+          placeholder
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+        />
+      ) : null}
+
+      <div className="relative flex w-full flex-1 items-center gap-3 py-3.5 pl-4 pr-3.5">
         <span
-          className="w-1 shrink-0 self-stretch"
+          className="absolute inset-y-3 left-0 w-1 rounded-r-full"
           style={{ backgroundColor: theme }}
           aria-hidden
         />
-        <div className="flex min-w-0 flex-1 flex-col p-4">
-          <div
-            className={`inline-flex w-fit items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold ${visual.softBgClass} ${visual.softTextClass}`}
-          >
-            <span>{visual.icon}</span>
-            <span>{visual.shortLabel}</span>
-          </div>
-          <div className="mt-2 text-sm font-bold text-center text-white/95 line-clamp-2" title={fullTitle}>
-            {shortTitle}
-          </div>
-          <div className="border-b border-slate-700 my-2" />
-          <div className="flex items-center justify-between">
-            <div
-              className="text-xs font-semibold"
-              style={{ color: theme }}
+        <EventCardAvatar
+          imageUrl={member.image_url}
+          themeColor={theme}
+          displayName={memberLabel}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                isMilestone ? 'liquid-metal' : `${visual.softBgClass} ${visual.softTextClass}`
+              }`}
             >
+              <span aria-hidden>{visual.icon}</span>
+              <span className="truncate">{getEventTypeLabel(type, uiLang)}</span>
+            </span>
+            <time className="shrink-0 text-xs font-semibold tabular-nums text-white/80">
               {formatEventListDate(date, uiLang)}
-            </div>
-            <div className="w-8 h-8">
-              <EventCardAvatar
-                imageUrl={member.image_url}
-                themeColor={theme}
-                displayName={memberLabel}
-              />
-            </div>
+            </time>
           </div>
+          <div className="mt-1.5 line-clamp-2 text-sm font-bold leading-snug text-white">
+            {title}
+          </div>
+          {stream ? (
+            <div className="mt-0.5 line-clamp-1 text-xs text-white/65" title={stream.title}>
+              {stream.title}
+            </div>
+          ) : null}
         </div>
-      </button>
-    </>
+      </div>
+      {isMilestone ? <BorderBeam color={theme} animated={beamAnimated} /> : null}
+    </button>
   )
 }
 

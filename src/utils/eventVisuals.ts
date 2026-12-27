@@ -1,6 +1,6 @@
 import type { VspoEvent } from './dateUtils'
 import { getJSTWallClockParts } from './dateUtils'
-import { formatEventListDate, formatEventTitle, getMemberName, type UiLang } from './i18n'
+import { formatEventListDate, formatEventTitle, getMemberName, t, type UiLang } from './i18n'
 
 type EventVisualMeta = {
   icon: string
@@ -19,6 +19,11 @@ const EVENT_VISUALS: Record<VspoEvent['type'], EventVisualMeta> = {
 
 export function getEventVisualMeta(eventType: VspoEvent['type']): EventVisualMeta {
   return EVENT_VISUALS[eventType]
+}
+
+/** 依介面語言顯示的活動類型名稱 */
+export function getEventTypeLabel(eventType: VspoEvent['type'], uiLang: UiLang): string {
+  return t(uiLang, `eventType.${eventType}`)
 }
 
 export function buildEventTitlePair(event: VspoEvent, uiLang: UiLang): {

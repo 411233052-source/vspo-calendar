@@ -21,10 +21,10 @@ for (const [now, today] of [['2026-10-25T14:59:59Z', 25], ['2026-10-25T15:00:00Z
   assert.equal(date.generateCalendar(2026, 9, new Date(now)).find(day => day.isToday).day, today)
 }
 
-function mount(file, exportName, initialProps) {
+function mount(file, exportName, initialProps, start = '2026-10-25T14:59:59Z') {
   const slots = [], effects = [], timers = new Map(), frames = new Map(), listeners = new Map()
   let cursor = 0, tree, rendering = false, nextId = 0, confettiCalls = 0
-  let now = Date.parse('2026-10-25T14:59:59Z'), props = initialProps
+  let now = Date.parse(start), props = initialProps
   class ClockDate extends Date {
     constructor(...args) { super(...(args.length ? args : [now])) }
     static now() { return now }
@@ -59,7 +59,8 @@ function mount(file, exportName, initialProps) {
   }
   hooks.useLayoutEffect = hooks.useEffect
   const document = {
-    body: {}, visibilityState: 'visible', getElementById: () => null,
+    body: { appendChild() {} }, visibilityState: 'visible', getElementById: () => null, querySelectorAll: () => [],
+    createElement: () => ({ style: {}, setAttribute() {}, remove() {} }),
     addEventListener: (key, fn) => { if (!listeners.has(key)) listeners.set(key, new Set()); listeners.get(key).add(fn) },
     removeEventListener: (key, fn) => listeners.get(key)?.delete(fn),
   }
@@ -77,7 +78,7 @@ function mount(file, exportName, initialProps) {
     'react-dom': { createPortal: (children, target) => ({ type: 'portal', props: { children, target } }) },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'fragment' },
     'framer-motion': { AnimatePresence: 'presence', motion: { div: 'motion.div', aside: 'motion.aside', dialog: 'motion.dialog' } },
-    'canvas-confetti': () => { confettiCalls++ },
+    'canvas-confetti': { create: () => () => { confettiCalls++; return null } },
     './utils/memberTachieImages': { resolveMemberTachieUrl: () => null, resolveMemberTachieNewUrl: () => null },
   }, { Date: ClockDate, window, document, performance: { now: () => now },
     localStorage: { getItem: key => key === 'vspo_welcome_seen' ? '1' : null, setItem() {} } })
@@ -130,13 +131,19 @@ assert.equal(eventProps().currentEvent.date.toISOString(), '2026-10-25T15:00:00.
 app.tick(60_000, '2026-10-25T15:00:00Z')
 assert.equal(app.confettiCalls, 2)
 assert(eventProps().nowTime > initial)
-assert(eventProps().currentEvent.date.getTime() > Date.parse('2026-10-25T15:00:00Z'))
+// The birthday stays on the main card once its midnight has passed.
+assert.equal(eventProps().currentEvent.date.toISOString(), '2026-10-25T15:00:00.000Z')
+assert.equal(eventProps().currentEvent.memberId, 'kokage')
+assert(app.find(n => n.type?.name === 'TodayCelebration'))
+assert(!app.find(n => n.type?.name === 'CountdownDisplayInner'))
 assert.equal(sidebarProps('LeftSidebar').nowTime, eventProps().nowTime)
 assert.equal(sidebarProps('RightSidebar').nowTime, eventProps().nowTime)
 app.tick(250, '2026-10-25T15:00:00Z')
 assert.equal(app.confettiCalls, 2)
 app.visible('2026-10-26T15:01:00Z')
 assert.equal(eventProps().nowTime, Date.parse('2026-10-26T15:01:00Z'))
+assert(eventProps().currentEvent.date.getTime() > Date.parse('2026-10-26T15:00:00Z'))
+assert(app.find(n => n.type?.name === 'CountdownDisplayInner'))
 const labels = load('src/utils/i18n.ts')
 app.click(labels.t('jp', 'app.slideshow'))
 assert.equal(app.timers, 3)
@@ -165,6 +172,105 @@ app.click(labels.t('jp', 'nav.timeline'))
 assert(app.find(n => n.type?.lazy && n.props.isOpen))
 app.unmount()
 assert.equal(app.timers, 0); assert.equal(app.frames, 0); assert.equal(app.listeners, 0)
+
+// An occurrence lasts the whole JST day, whatever the device time zone is.
+const modalUtils = load('src/utils/eventModalUtils.ts')
+try {
+  for (const zone of ['Asia/Taipei', 'Asia/Tokyo', 'America/New_York']) {
+    process.env.TZ = zone
+    const pick = (now, id, type) => date.getAllUpcomingEvents(new Date(now)).find(e => e.memberId === id && e.type === type)
+    for (const [id, type, start, last, next, target, following, years] of [
+      ['uruha', 'birthday', '2026-12-22T15:00:00Z', '2026-12-23T14:59:59.999Z', '2026-12-23T15:00:00Z', '2026-12-22T15:00:00.000Z', '2027-12-22T15:00:00.000Z'],
+      ['qpi', 'anniversary', '2027-01-08T15:00:00Z', '2027-01-09T14:59:59.999Z', '2027-01-09T15:00:00Z', '2027-01-08T15:00:00.000Z', '2028-01-08T15:00:00.000Z', 6],
+    ]) {
+      for (const now of [start, last]) {
+        const event = pick(now, id, type)
+        assert.equal(event.date.toISOString(), target, `${zone} ${now}`)
+        assert.equal(event.years, years)
+        assert(date.isEventToday(event, Date.parse(now)))
+        assert.equal(date.resolveEventToNextOccurrence(event, new Date(now)).date.toISOString(), target)
+        const group = modalUtils.groupEventsByTimelineWindow(date.getAllUpcomingEvents(new Date(now)), new Date(now), 'jp')[0]
+        assert.equal(group.key, 'today')
+        assert(group.events.some(e => e.memberId === id))
+      }
+      const moved = pick(next, id, type)
+      assert.equal(moved.date.toISOString(), following)
+      assert.equal(moved.years, years && years + 1)
+      assert(!date.isEventToday(moved, Date.parse(next)))
+    }
+    // On the debut day itself the next anniversary is the 1st, a year later.
+    const debut = pick('2026-01-14T03:00:00Z', 'saine', 'anniversary')
+    assert.equal(debut.years, 1)
+    assert.equal(debut.date.toISOString(), '2027-01-13T15:00:00.000Z')
+  }
+} finally { if (originalZone === undefined) delete process.env.TZ; else process.env.TZ = originalZone }
+
+const mountApp = start => {
+  const page = mount('src/App.tsx', 'default', {}, start)
+  const props = name => page.find(n => n.type?.name === name)?.props
+  return { page, props, shown: () => props('EventModalInner').currentEvent }
+}
+for (const zone of ['Asia/Taipei', 'Asia/Tokyo', 'America/New_York']) {
+  process.env.TZ = zone
+  try {
+    // 12-09 and 12-10 are both birthdays: today's card must not swallow the next celebration.
+    const { page, props, shown } = mountApp('2026-12-09T03:00:00Z')
+    assert.equal(shown().memberId, 'narin')
+    page.find(n => n.props?.['aria-label'] === labels.t('jp', 'app.nextEvent')).props.onClick(); page.render()
+    page.find(n => n.props?.['aria-label'] === labels.t('jp', 'app.nextEvent')).props.onClick(); page.render()
+    const browsed = shown()
+    assert(!['narin', 'met'].includes(browsed.memberId))
+    page.tick(250, '2026-12-09T14:59:59.900Z')
+    assert.equal(shown().memberId, browsed.memberId, 'Browsing is kept until midnight')
+    assert.equal(page.confettiCalls, 0)
+    page.tick(250, '2026-12-09T15:00:00.100Z')
+    assert.equal(shown().memberId, 'met', 'Rollover clears the manual selection')
+    assert(props('TodayCelebration'))
+    assert.equal(page.confettiCalls, 2)
+    page.tick(60_000, '2026-12-09T15:00:00.300Z')
+    page.tick(250, '2026-12-09T15:00:00.500Z')
+    assert.equal(page.confettiCalls, 2, 'Confetti fires once')
+    page.tick(250, '2026-12-10T14:59:59Z')
+    assert.equal(shown().memberId, 'met')
+    page.tick(250, '2026-12-10T15:00:00Z')
+    assert.equal(shown().memberId, 'uruha')
+    assert(props('CountdownDisplayInner'))
+    assert.equal(page.confettiCalls, 2, 'No celebration when leaving a day')
+    // Waking up long after midnight updates the card without a late celebration.
+    page.visible('2026-12-23T03:00:00Z')
+    assert.equal(shown().memberId, 'uruha')
+    assert(props('TodayCelebration'))
+    assert.equal(page.confettiCalls, 2)
+    page.unmount()
+  } finally { if (originalZone === undefined) delete process.env.TZ; else process.env.TZ = originalZone }
+}
+for (const [now, ids] of [
+  ['2027-04-02T03:00:00Z', ['sumire', 'nazuna']],
+  ['2027-01-14T03:00:00Z', ['saine', 'chise']],
+  ['2027-06-24T03:00:00Z', ['tsuna', 'remia', 'arya', 'jira']],
+]) {
+  const { page, props, shown } = mountApp(now)
+  assert.equal(props('TodayCelebration').todayEvents.map(e => e.memberId).join(), ids.join())
+  assert.equal(shown().memberId, ids[0])
+  props('TodayCelebration').onSelect(props('TodayCelebration').todayEvents[1]); page.render()
+  assert.equal(shown().memberId, ids[1])
+  page.tick(60_000, new Date(Date.parse(now) + 60_000).toISOString())
+  assert.equal(shown().memberId, ids[1], 'The choice survives the minute refresh')
+  page.unmount()
+}
+for (const [uiLang, birthday, sixth] of [
+  ['jp', 'お誕生日おめでとう！', '6周年おめでとう！'],
+  ['en', 'Happy Birthday!', 'Happy 6th Anniversary!'],
+  ['zh', '生日快樂！', '6週年快樂！'],
+]) {
+  const base = date.getAllUpcomingEvents(new Date('2027-01-09T03:00:00Z'))[0]
+  for (const [event, greeting] of [[base, sixth], [{ ...base, type: 'birthday', years: undefined }, birthday]]) {
+    const card = mount('src/components/TodayCelebration.tsx', 'TodayCelebration', { event, todayEvents: [event], onSelect() {}, uiLang })
+    assert(card.text(card.tree).includes(greeting), greeting)
+    assert(!card.find(n => n.props?.role === 'group'))
+    card.unmount()
+  }
+}
 
 const current = date.getAllUpcomingEvents(new Date('2026-10-24T00:00:00Z'))[0]
 for (const name of ['AboutModal', 'QuizModal', 'TimelineModal', 'EventModal', 'EventActionModal']) {
@@ -200,15 +306,15 @@ for (const uiLang of ['jp', 'en', 'zh']) {
     isOpen: true, currentEvent: current, uiLang, nowTime: Date.parse('2026-10-24T00:00:00Z'),
     onPlayClickSound() {}, onPreview() {},
   })
-  const toggle = () => {
-    right.find(n => n.type === 'button' && n.props['aria-label'] === labels.t(uiLang, 'rightSidebar.toggleYearView')).props.onClick()
+  const show = view => {
+    right.find(n => n.props?.label === labels.t(uiLang, 'rightSidebar.toggleYearView')).props.onChange(view)
     right.render()
   }
   assert(right.find(n => n.props?.['aria-label'] === labels.t(uiLang, 'rightSidebar.nextMonth')))
-  toggle()
+  show('year')
   assert(right.find(n => n.props?.['aria-label'] === labels.t(uiLang, 'rightSidebar.nextYear')))
   assert(right.text(right.tree).includes('2026'))
-  toggle()
+  show('month')
   right.unmount()
 }
 
@@ -250,4 +356,4 @@ archive.update({ uiLang: 'jp' })
 assert(archive.text(archive.tree).includes('小森めと 生日'))
 assert(archive.text(archive.tree).includes('🎂'))
 archive.unmount()
-console.log('PASS: countdown/calendar rollover, owned preview and slideshow recovery, keyed lazy sessions, shared native-dialog lifecycle/Escape, encoded video link, accordion, distinct debut types.')
+console.log('PASS: countdown/calendar rollover, all-day JST main card, single celebration, owned preview and slideshow recovery, keyed lazy sessions, shared native-dialog lifecycle/Escape, encoded video link, accordion, distinct debut types.')

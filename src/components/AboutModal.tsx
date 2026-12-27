@@ -24,7 +24,7 @@ export function AboutModal({
           exit={{ opacity: 0, y: 24 }}
         >
           <div className="relative shrink-0 border-b border-slate-700/50 bg-slate-800/95 px-4 py-4 backdrop-blur-sm sm:px-6">
-            <h2 className="bg-gradient-to-r from-cyan-300 via-indigo-300 to-fuchsia-300 bg-clip-text pr-10 text-center text-2xl font-bold leading-tight text-transparent sm:text-3xl">
+            <h2 className="bg-gradient-to-r from-cyan-300 via-indigo-300 to-fuchsia-300 break-keep bg-clip-text px-10 text-center text-2xl font-bold leading-tight text-transparent sm:text-3xl">
               VSPO! Calendar へようこそ
             </h2>
             <p className="mt-2 text-center text-sm leading-relaxed text-white/75">
@@ -150,16 +150,6 @@ export function AboutModal({
                       メンバーの公式プロフィールに合わせるため、日付はすべて
                       <strong className="text-amber-200/90"> JST（日本標準時）</strong>
                       で計算・表示されています。あなたの端末のタイムゾーンに関わらず、日本の時刻に基づきカウントダウンが行われます。
-                    </p>
-                  </div>
-                  <div>
-                    <p className="font-semibold text-white/90">
-                      お問い合わせ (Contact)
-                    </p>
-                    <p className="mt-1">
-                      ご質問やご提案がある場合は、
-                      <span className="text-cyan-300/90">YOUR_TWITTER_ID</span>
-                      までご連絡ください。
                     </p>
                   </div>
                 </div>

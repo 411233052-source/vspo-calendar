@@ -16,6 +16,7 @@ import {
   t,
 } from '../utils/i18n'
 import type { EventPreview } from './EventActionModal'
+import { GooeySegmented } from './Gooey'
 import {
   buildEventTitlePair,
   getEventVisualMeta,
@@ -265,6 +266,26 @@ export function RightSidebar({
         : `${year}年`
       : monthYearLabel
 
+  /** 窄格用的標籤：單一類型用縮寫，混合類型用圖示，避免文字被裁切 */
+  function cellEventTypeShortLabel(dayEvents: VspoEvent[]): string {
+    const types = [...new Set(dayEvents.map((e) => e.type))]
+    if (types.length === 1 && types[0] === 'birthday')
+      return tr('rightSidebar.eventTypeBirthdayAbbr')
+    if (types.length === 1 && types[0] === 'anniversary')
+      return tr('rightSidebar.eventTypeAnniversaryAbbr')
+    return types.map((type) => getEventVisualMeta(type).icon).join('')
+  }
+
+  // 依面板寬度（非視窗寬度）切換：桌面側欄為 40vw，英文全名需要更寬的格子
+  const shortLabelClass =
+    uiLang === 'en'
+      ? '[@container(min-width:560px)]:hidden'
+      : '[@container(min-width:440px)]:hidden'
+  const fullLabelClass =
+    uiLang === 'en'
+      ? 'hidden [@container(min-width:560px)]:inline'
+      : 'hidden [@container(min-width:440px)]:inline'
+
   function cellEventTypeLabel(dayEvents: VspoEvent[]): string {
     const hasBirth = dayEvents.some((e) => e.type === 'birthday')
     const hasAnn = dayEvents.some((e) => e.type === 'anniversary')
@@ -291,9 +312,9 @@ export function RightSidebar({
   return (
     <>
       <aside className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-slate-900/95 backdrop-blur-sm">
-      <div className="flex h-full min-h-0 flex-col overflow-hidden px-4 pb-4 pt-4 sm:px-5">
-        <div className="mb-3 grid shrink-0 grid-cols-[1fr_auto] items-center gap-2">
-          <div className="flex min-w-0 items-center justify-center gap-2">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden [container-type:inline-size] px-4 pb-4 pt-4 sm:px-5">
+        <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex min-w-60 flex-1 items-center justify-between gap-1">
             <button
               type="button"
               onClick={viewMode === 'year' ? goToPreviousYear : goToPreviousMonth}
@@ -318,7 +339,7 @@ export function RightSidebar({
                 />
               </svg>
             </button>
-            <h3 className="truncate text-center text-base font-semibold text-white sm:text-lg">
+            <h3 className="min-w-0 flex-1 truncate text-center text-base font-semibold text-white sm:text-lg">
               {headerCenterTitle}
             </h3>
             <button
@@ -347,29 +368,26 @@ export function RightSidebar({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              setViewMode((v) => (v === 'month' ? 'year' : 'month'))
-            }
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-lg text-white/80 transition-colors hover:bg-slate-800 hover:text-white ${
-              viewMode === 'year' ? 'text-cyan-300' : ''
-            }`}
-            aria-label={tr('rightSidebar.toggleYearView')}
-            title={tr('rightSidebar.toggleYearView')}
-          >
-            📅
-          </button>
+          <GooeySegmented<ViewMode>
+            label={tr('rightSidebar.toggleYearView')}
+            options={[
+              { value: 'month', label: tr('rightSidebar.viewMonth') },
+              { value: 'year', label: tr('rightSidebar.viewYear') },
+            ]}
+            value={viewMode}
+            onChange={setViewMode}
+            className="ml-auto w-36 shrink-0"
+          />
         </div>
 
         {viewMode === 'month' ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-white/60">
               <div className="mb-1 grid w-full shrink-0 grid-cols-7 gap-1">
                 {dow.map((day) => (
                   <div
                     key={day}
-                    className="py-0.5 text-center text-[10px] font-semibold text-white/60 sm:text-xs"
+                    className="py-0.5 text-center text-[10px] font-semibold text-white/75 sm:text-xs"
                   >
                     {day}
                   </div>
@@ -449,7 +467,7 @@ export function RightSidebar({
                       ) : null}
 
                       {hasEvents ? (
-                        <div className="absolute inset-0 flex flex-col p-1 pt-5 pb-0.5">
+                        <div className="absolute inset-0 flex flex-col px-0.5 pb-0.5 pt-5">
                           <div className="flex min-h-0 flex-1 flex-col">
                             {eventCount === 1 ? (
                               <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -497,7 +515,7 @@ export function RightSidebar({
                                     <span className="shrink-0 text-xs font-medium text-white">
                                       {day.day}
                                     </span>
-                                    <span className="pointer-events-none min-w-0 flex-1 truncate text-right text-[10px] text-slate-400">
+                                    <span className="pointer-events-none min-w-0 flex-1 truncate text-right text-[10px] text-slate-300">
                                       {typeLabel}
                                     </span>
                                   </div>
@@ -519,19 +537,20 @@ export function RightSidebar({
                           </div>
                           {typeLabel ? (
                             <div
-                              className={`mt-auto w-full truncate rounded-full px-1 pb-0.5 pt-0.5 text-center text-[10px] pointer-events-none ${
-                                hasManyEvents ? 'pr-8' : ''
-                              }`}
+                              className="pointer-events-none mt-auto w-full truncate rounded-full py-0.5 text-center text-[10px]"
                               title={typeLabel}
                             >
                               <span
-                                className={`inline-flex rounded-full px-2 py-0.5 ${
+                                className={`inline-flex rounded-full px-[3px] py-0.5 [@container(min-width:440px)]:px-1 ${
                                   getEventVisualMeta(evs[0]?.type ?? '').softBgClass
                                 } ${
                                   getEventVisualMeta(evs[0]?.type ?? '').softTextClass
                                 }`}
                               >
-                                {typeLabel}
+                                <span className={shortLabelClass}>
+                                  {cellEventTypeShortLabel(evs)}
+                                </span>
+                                <span className={fullLabelClass}>{typeLabel}</span>
                               </span>
                             </div>
                           ) : null}
@@ -544,27 +563,27 @@ export function RightSidebar({
             </div>
 
             <div className="grid shrink-0 grid-cols-3 gap-2 border-t border-slate-700/60 pt-3">
-              <div className="rounded-md border border-slate-700 bg-slate-800/80 p-2 text-center">
-                <div className="text-[10px] text-slate-400">
+              <div className="flex min-w-0 flex-col items-center justify-between gap-1 rounded-md border border-slate-700 bg-slate-800/80 p-2 text-center">
+                <div className="text-[11px] leading-tight text-slate-300">
                   {tr('rightSidebar.statsTotal')}
                 </div>
                 <div className="text-lg font-bold text-white">
                   {monthStats.totalEvents}
                 </div>
               </div>
-              <div className="rounded-md border border-slate-700 bg-slate-800/80 p-2 text-center">
-                <div className="text-[10px] text-slate-400">
+              <div className="flex min-w-0 flex-col items-center justify-between gap-1 rounded-md border border-slate-700 bg-slate-800/80 p-2 text-center">
+                <div className="text-[11px] leading-tight text-slate-300">
                   {tr('rightSidebar.statsDays')}
                 </div>
                 <div className="text-lg font-bold text-cyan-300">
                   {monthStats.activeDays}
                 </div>
               </div>
-              <div className="rounded-md border border-slate-700 bg-slate-800/80 p-2 text-center">
-                <div className="text-[10px] text-slate-400">
+              <div className="flex min-w-0 flex-col items-center justify-between gap-1 rounded-md border border-slate-700 bg-slate-800/80 p-2 text-center">
+                <div className="text-[11px] leading-tight text-slate-300">
                   {tr('rightSidebar.statsTopGen')}
                 </div>
-                <div className="mt-0.5 flex items-center justify-center gap-1.5">
+                <div className="flex min-h-7 min-w-0 items-center justify-center gap-1.5">
                   {monthStats.topGenImage ? (
                     <img
                       src={monthStats.topGenImage}
@@ -610,7 +629,7 @@ export function RightSidebar({
                   ))}
                 </div>
                 {extra > 0 ? (
-                  <div className="mt-0.5 shrink-0 text-center text-[10px] text-slate-400">
+                  <div className="mt-0.5 shrink-0 text-center text-[10px] text-slate-300">
                     {interpolate(tr('rightSidebar.moreEvents'), { n: extra })}
                   </div>
                 ) : null}

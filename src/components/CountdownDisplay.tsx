@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { calcRemainingDHMS, calcRemainingMWDH } from '../utils/countdown'
 import type { UiLang } from '../utils/i18n'
 import { t } from '../utils/i18n'
@@ -21,12 +21,16 @@ type FlipNumberProps = {
   groupMinWidthClass?: string
 }
 
+const DIGIT_CLASS =
+  'col-start-1 row-start-1 flex transform-gpu items-center justify-center font-bold tabular-nums leading-none tracking-[-0.05em]'
+
 function FlipNumber({
   value,
   minDigits,
   numberClassName,
   groupMinWidthClass,
 }: FlipNumberProps) {
+  const reducedMotion = useReducedMotion()
   const str = useMemo(() => {
     if (typeof value === 'number') {
       return minDigits != null
@@ -47,18 +51,22 @@ function FlipNumber({
           key={i}
           className="relative inline-grid min-w-[0.62em] place-items-center overflow-hidden align-baseline [height:1em]"
         >
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span
-              key={`${i}-${ch}`}
-              className="col-start-1 row-start-1 flex transform-gpu items-center justify-center font-bold tabular-nums leading-none tracking-[-0.05em]"
-              initial={{ y: 15, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: -15, opacity: 0 }}
-              transition={{ duration: 0.22, ease: 'easeOut' }}
-            >
-              {ch}
-            </motion.span>
-          </AnimatePresence>
+          {reducedMotion ? (
+            <span className={DIGIT_CLASS}>{ch}</span>
+          ) : (
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={`${i}-${ch}`}
+                className={DIGIT_CLASS}
+                initial={{ y: 15, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: -15, opacity: 0 }}
+                transition={{ duration: 0.22, ease: 'easeOut' }}
+              >
+                {ch}
+              </motion.span>
+            </AnimatePresence>
+          )}
         </span>
       ))}
     </span>

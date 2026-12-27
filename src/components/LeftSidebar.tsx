@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { normalizeMemberId, streams, type StreamRecord } from '../utils/streams'
+import {
+  getStreamThumbnailUrl,
+  normalizeMemberId,
+  streams,
+  type StreamRecord,
+} from '../utils/streams'
 import {
   getJSTWallClockParts,
   jstMidnight,
@@ -15,6 +20,7 @@ import type { UiLang } from '../utils/i18n'
 import { getMemberName, interpolate, t } from '../utils/i18n'
 import type { EventPreview } from './EventActionModal'
 import { getEventVisualMeta } from '../utils/eventVisuals'
+import { RevealImage } from './RevealImage'
 
 type LeftSidebarProps = {
   isOpen: boolean
@@ -50,16 +56,6 @@ function formatDate(date: Date): string {
 function formatMonthLabel(date: Date, lang: UiLang): string {
   if (lang === 'en') return date.toLocaleString('en-US', { month: 'long', timeZone: 'Asia/Tokyo' })
   return `${getJSTWallClockParts(date).monthIndex + 1}月`
-}
-
-function normalizeSecureThumbUrl(url: string): string {
-  return url.trim().replace(/^http:\/\//i, 'https://')
-}
-
-function resolveStreamThumbnailUrl(stream: StreamRecord): string {
-  const custom = stream.live_thumbnail?.trim()
-  if (custom) return normalizeSecureThumbUrl(custom)
-  return `https://img.youtube.com/vi/${stream.video_id}/mqdefault.jpg`
 }
 
 export function LeftSidebar({
@@ -189,7 +185,7 @@ export function LeftSidebar({
         {/* Content */}
         <div className="flex-1 overflow-y-auto text-white/60 space-y-4 pr-1">
           {archiveEvents.length === 0 ? (
-            <p className="text-sm text-white/40 text-center py-8">
+            <p className="text-sm text-white/70 text-center py-8">
               {tr('leftSidebar.emptyPast')}
             </p>
           ) : (
@@ -206,8 +202,11 @@ export function LeftSidebar({
                       className="w-full text-left group"
                     >
                       <div className="relative aspect-video overflow-hidden">
-                        <img
-                          src={resolveStreamThumbnailUrl(
+                        <RevealImage
+                          key={resolvedFeaturedEvent.uid}
+                          placeholder
+                          wrapperClassName="absolute inset-0"
+                          src={getStreamThumbnailUrl(
                             resolvedFeaturedEvent.stream,
                           )}
                           alt=""
@@ -235,7 +234,7 @@ export function LeftSidebar({
                           {getMemberName(resolvedFeaturedEvent.member, uiLang)}{' '}
                           {getEventVisualMeta(resolvedFeaturedEvent.type).shortLabel}
                         </h3>
-                        <p className="text-xs text-slate-400 mt-1">
+                        <p className="text-xs text-slate-300 mt-1">
                           {formatDate(resolvedFeaturedEvent.date)}
                         </p>
                       </div>
@@ -296,7 +295,7 @@ export function LeftSidebar({
                                   >
                                     <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-md">
                                       <img
-                                        src={resolveStreamThumbnailUrl(
+                                        src={getStreamThumbnailUrl(
                                           event.stream,
                                         )}
                                         alt=""
@@ -316,7 +315,7 @@ export function LeftSidebar({
                                       >
                                         {getMemberName(event.member, uiLang)} {visual.shortLabel}
                                       </p>
-                                      <p className="text-[10px] text-slate-400">
+                                      <p className="text-[11px] text-slate-300">
                                         {formatDate(event.date)}
                                       </p>
                                     </div>
@@ -331,7 +330,7 @@ export function LeftSidebar({
                   )
                 })}
                 {groupedPastEvents.length === 0 && (
-                  <div className="p-4 text-center text-xs text-slate-400">
+                  <div className="p-4 text-center text-xs text-slate-300">
                     {tr('leftSidebar.emptyCategory')}
                   </div>
                 )}

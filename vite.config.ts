@@ -23,6 +23,8 @@ export default defineConfig(({ mode }) => ({
           if (id.includes('framer-motion')) return 'vendor-framer-motion'
           if (id.includes('react-dom')) return 'vendor-react-dom'
           if (id.includes('/react/') || id.includes('\\react\\')) return 'vendor-react'
+          // 只有開啟活動時間軸時才下載
+          if (id.includes('vis-timeline')) return 'vendor-vis-timeline'
           return 'vendor'
         },
       },
