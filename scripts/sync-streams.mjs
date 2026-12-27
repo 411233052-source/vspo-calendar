@@ -4,56 +4,80 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { SaxesParser } from 'saxes'
 import { canonical, dataDir, key, read, save, validDay } from './stream-data.mjs'
 
-const rules = [
-  ['new_outfit', /新衣[裝装]|new\s*outfit/i],
-  ['anniversary', /[周週]年|anniversary/i],
-  ['birthday', /誕生日|生誕祭|生誕記念|birthday/i],
-  ['3d_debut', /3d\s*(?:お披露目|初披露|debut)/i],
-  ['debut', /初配信|debut/i],
-]
-
-const game = /鳴潮|DBD|Dead by Daylight|ポケコロ|風燕伝|Where Winds Meet|Dota\s*2|Valorant|Apex Legends|Minecraft|League of Legends/i
-const clip = /#shorts?\b|短片|切り抜き|歌わせていただきました|歌ってみた|coverメドレー|翻唱剪輯/i
-const group = /(?:ぶいすぽ(?:っ)?[!！]?|vspo[!！]?)\s*\d+\s*[周週]年|\d+[周週]年大感謝祭|ぶいすぽに入って.*周年/i
-const sideEvent = /postcard|signing|サイン|post[- ]anniversary chat|カウントダウン|countdown|迎える配信|迎えたい|ASMR\s*サンプル|メンバーシップ開設|誕生日配信を.*迎え/i
 const roster = read(dataDir, 'vspo_members')
+const clean = text => text.normalize('NFKC').toLowerCase().replaceAll('兔', '兎')
+const any = (...parts) => parts.filter(Boolean).join('|')
+const r = String.raw
 
-function namesOf(member) {
-  return [member?.name_jp, member?.name_en, member?.name_zh, member?.id]
-    .filter(Boolean).map(name => name.toLowerCase().replace(/\s/g, '').replaceAll('兔', '兎'))
+// Event words, matched on NFKC lower-case titles.
+const nth = r`(?:\d+(?:st|nd|rd|th)?|[一二三四五六七八九十]+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:years?\s*)?`
+const remake = r`(?:リメイク|リニューアル)衣装|(?:衣装|服)[のがを]?(?:リメイク|リニューアル|復活)`
+const words = {
+  new_outfit: r`新衣[装裝]|` + remake,
+  anniversary: r`(?:${nth})?[周週]年`,
+  birthday: r`お?誕生[日祭]|生誕(?:祭|記念|ライブ|live|20\d\d)|バースデ[ーイ]?|ばーすで[ーい]?`,
+  '3d_debut': r`3d\s*(?:初?お披露目|初披露|化(?!し)|debut)(?!が|は|どう|の|まで|後)`,
+  // Not "新年初配信", the first stream of a year.
+  debut: r`(?<![年月日週後帰\d]の?)初配信`,
+}
+// Too loose to count on their own: they need the member's name or a heading.
+const english = { new_outfit: r`new\s*outfit`, anniversary: r`(?:${nth})?anniversary`, birthday: r`b(?:irth)?day`,
+  '3d_debut': r`3d\s*(?:model\s*)?(?:reveal|showcase|debut)`, debut: 'debut' }
+// Only meaningful right after the member's own name, such as "#銀城サイネ3D" or "#夜乃くろむ爆誕".
+const personal = { new_outfit: r`${nth}[周週]年記念衣装`, anniversary: r`デビュー${nth}[周週]年`, birthday: '爆誕', '3d_debut': r`3d(?![\p{L}\p{N}])` }
+const types = Object.keys(words)
+const byType = pattern => Object.fromEntries(types.map(type => [type, new RegExp(pattern(type), 'iu')]))
+
+// Never a main event, whatever else the title says.
+const never = new RegExp(any(
+  r`#shorts?\b|短片|翻唱剪輯|歌わせていただきました|cover(?:ed)?\s*by|【\s*cover\s*】|coverメドレー|【[^】]*切り抜き[^】]*】`,
+  r`(?:ぶいすぽ(?:っ)?!?|vspo!?)[がはもの]?\s*${nth}(?:[周週]年|anniversary)|\d+[周週]年大感謝祭`,
+  r`postcard|\bsigning\b|サイン会|カウントダウン|countdown|前夜|まであと|あと\s*\d+\s*日|明日.{0,8}(?:ライブ|live|周年|誕生日|お披露目)`,
+  r`(?:^|【[^】]*)\s*(?:メン限|メンバー限定)|\bonly】|watch\s*along|teaser|ティザー|予告`,
+), 'iu')
+// These only overrule a title without the member's name or a heading.
+const side = /グッズ|merch|雑談|雜談|zatsu|切り抜き|歌ってみた|asmr|サイン|メンバーシップ|同時視聴|振り返|開封|誕生日(?:プレゼント|イラスト|ボイス)|衣装(?:で|着て|の話)|迎える|迎えたい|迎えられるか|もうすぐ|ございました|スパチャ/iu
+const game = /鳴潮|dbd|dead by daylight|ポケコロ|風燕伝|where winds meet|dota\s*2|valorant|apex|minecraft|league of legends|原神|スターレイル|ブルアカ|nikke|[周週]年(?:イベ|おめでと|ガチャ|コラボ|アプデ)/iu
+
+// 花芽すみれ, 花芽, すみれ, "Riko Solari", "Solari Riko", Riko, Solari.
+function aliases({ name_jp = '', name_en = '', id }) {
+  const full = clean(name_jp), latin = clean(name_en).split(' ')
+  return [full, ...(full.match(/^(.*\p{sc=Han})(.+)$/u)?.slice(1) ?? []),
+    latin.join(r`\s*`), latin.toReversed().join(r`\s*`), ...latin, id].filter(name => name.length > 1)
+}
+
+// Strongest evidence: a name directly followed by the event, "#名字3周年" or "#RikoBday2026".
+const named = new Map(roster.map(member => [member.id, byType(type =>
+  r`(?<![\p{L}\p{N}])(?:${any(...aliases(member))})(?:さん)?(?:の|'s)?\s*(?:${any(words[type], english[type], personal[type])})`)]))
+// Next: the event fills a bracket or opens a sentence, "【2ND ANNIVERSARY】" or "】誕生日だ".
+const filler = r`(?:${any(...Object.values(words), ...Object.values(english))}|記念|配信|ライブ|live|3d|日|会|枠|公開|お披露目|凸待ち|歌枠|karaoke|to me|party|stream|reveal|20\d\d|[^\p{L}\p{N}【】〖〗◤◢&+])*`
+const heading = byType(type => r`(?:^|[【】〖〗◤◢&+:]|\bmy\b)\s*(?:20\d\d|first|happy)?\s*(?:${any(words[type], english[type])})${filler}` +
+  r`(?:$|[】〗◢&+!]|だ|です|なの|(?<=配信|ライブ|live)\s)`)
+const mentioned = byType(type => words[type])
+
+// "【鳴潮】2周年" is about whatever the leading bracket names, unless that is a celebration, a chat or the member.
+const neutral = new RegExp(any(...Object.values(words), ...Object.values(english), r`雑談|zatsu|お知らせ|告知|発表|記念|祝|めでた|歌|3d|live|ライブ|news|ぶいすぽ|vspo`), 'iu')
+function activity(text) {
+  const label = text.match(/^\s*[【〖◤]([^】〗◢]*)/u)?.[1]
+  return game.test(text) || (label?.trim() && !neutral.test(label))
 }
 
 export function classify(title, { member_id = '', section = '' } = {}) {
-  const text = title.normalize('NFKC')
-  if (section === 'shorts' || clip.test(text) || group.test(text) || sideEvent.test(text)) return []
-
-  const member = roster.find(m => m.id === canonical(member_id))
-  const names = namesOf(member)
-  const compact = text.toLowerCase().replace(/\s/g, '').replaceAll('兔', '兎')
-  const tags = compact.match(/#[\p{L}\p{N}_]+/gu) ?? []
-  const ownTag = tags.some(tag => names.some(name => tag.includes(name)) &&
-    /周年|週年|anniversary|誕生日|生誕|birthday|爆誕|新衣装/.test(tag))
-  // A main event may include a merchandise announcement or a chat segment.
-  const main = /周年記念配信|記念(?:3d)?ライブ|誕生日配信|birthday party|凸待ち|お披露目/i.test(text)
-  if (/グッズ|merch(?:andise)?\b/i.test(text) && !main &&
-      !(ownTag && /本日|今日|誕生日だし|年目|デビューして|お誕生日|ありがとう/.test(text))) return []
-  if (/雑談|雜談|zatsudan/i.test(text) && (!main || /明日|前夜|ありがとう|だしたよ|振り返/.test(text))) return []
-
-  const anniversary = /周年|週年|anniversary/i.test(text)
-  const birthdayContext = /生まれた|うまれた|生まれました|誕生祝い|歳にな|🎂/.test(text)
-  const ownBirth = /爆誕/.test(text) && !/(ギャング|メテオ|チーム|新キャラ)爆誕/.test(text) &&
-    (birthdayContext || names.some(name => compact.includes(name + '爆誕')) ||
-      tags.some(tag => /^#爆誕(?:祭|\d*)$/.test(tag)))
-  const otherBirthday = /(?:杯|大会|カップ).*誕生日|(?:お)?誕生日おめでとう/.test(text) &&
-    !/自分|わたし|私の|自分の/.test(text) && !ownTag
-  const debutText = text.replace(/3d\s*(?:chibi\s*)?debut/ig, '')
-
-  return rules.filter(([type, pattern]) => {
-    if (type === 'debut') return !anniversary && !game.test(text) && pattern.test(debutText)
-    if (type === 'anniversary' && game.test(text) && !ownTag) return false
-    if (type === 'birthday') return !otherBirthday && (pattern.test(text) || ownBirth)
-    return pattern.test(text)
-  }).map(([type]) => type)
+  const text = clean(title)
+  if (section === 'shorts' || never.test(text)) return []
+  const own = named.get(canonical(member_id))
+  const found = types.filter(type => {
+    if (/^3d|outfit/.test(type) && /(?:お披露目|3d化?|新衣[装裝]).{0,6}(?:決定|決ま)/.test(text)) return false // announcement
+    if (own?.[type].test(text)) return true
+    if ([...named.values()].some(other => other[type].test(text))) return false
+    if (['anniversary', 'new_outfit'].includes(type) && activity(text)) return false
+    if (type === 'birthday' && /誕生日おめでとう|(?:ちゃん|さん|くん|君|先輩|様)の?お?誕生日/.test(text) &&
+      !/自分|私|わたし|俺/.test(text)) return false
+    return heading[type].test(text) || (!side.test(text) && !game.test(text) && mentioned[type].test(text))
+  })
+  // "今日で初配信から3年" and the "debut" of "3D debut" are not a first stream.
+  const first = !found.includes('anniversary') && /初配信|debut/.test(text.replace(/3d\s*(?:chibi\s*)?debut/g, ''))
+  return first ? found : found.filter(type => type !== 'debut')
 }
 
 function entries(xml) {
@@ -67,6 +91,8 @@ function entries(xml) {
     if (path.length === 1 && name !== 'feed') throw Error('Expected Atom feed')
     if (path.length === 2 && name === 'entry') row = {}
     if (row && name === 'link' && attributes.href?.includes('/shorts/')) row.section = 'shorts'
+    // A scheduled stream has no views yet and carries the day its waiting room was created.
+    if (row && name === 'media:statistics' && attributes.views === '0') row.waiting = true
   })
   function append(text) {
     const name = path[2]
@@ -107,7 +133,7 @@ export function validate(rows, members) {
   const seen = new Set()
   for (const [i, row] of rows.entries()) {
     if (!row || typeof row.member_id !== 'string' || !members.has(canonical(row.member_id)) ||
-        !rules.some(([type]) => type === row.type) ||
+        !types.includes(row.type) ||
         !validVideo(row) || ('live_thumbnail' in row && typeof row.live_thumbnail !== 'string')) {
       throw Error('Invalid stream at index ' + i)
     }
@@ -119,7 +145,7 @@ export function validate(rows, members) {
 
 async function rss(id, get) {
   const xml = await get('https://www.youtube.com/feeds/videos.xml?channel_id=' + id)
-  return entries(xml).map(row => {
+  return entries(xml).filter(row => !row.waiting).map(row => {
     const owner = row['yt:channelId']?.trim()
     if (owner !== id) throw Error('Missing or mismatched channel ID')
     return { section: row.section, video_id: row['yt:videoId']?.trim(), title: row.title?.trim(), date: japanDay(row.published?.trim()) }
@@ -136,6 +162,20 @@ async function isShort(id, request, timeout) {
   if ([301, 302, 303, 307, 308].includes(response.status) &&
       target.pathname === '/watch' && target.searchParams.get('v') === id) return false
   throw Error('Unknown Shorts status for ' + id + ': HTTP ' + response.status)
+}
+
+// Archives are published after the stream ends, often past midnight. Prefer the real start.
+async function startOf(id, request, timeout, report) {
+  try {
+    const response = await request('https://www.youtube.com/watch?v=' + id, { signal: AbortSignal.timeout(timeout) })
+    if (!response.ok) throw Error('HTTP ' + response.status)
+    const page = await response.text()
+    const start = page.match(/"startTimestamp":"([^"]+)"/)?.[1]
+    if (!start && !page.includes('"videoDetails"')) throw Error('No video details') // consent or robot check
+    return start && { date: japanDay(start), waiting: Date.parse(start) > Date.now() }
+  } catch (error) {
+    report.unverified_dates.push({ video_id: id, reason: error.message })
+  }
 }
 
 async function download(request, url, timeout, stats, headers) {
@@ -164,7 +204,7 @@ export async function run(args, {
   const report = {
     started_at: new Date().toISOString(), source: backfill ? 'backfill' : 'rss',
     mode: dry ? 'dry-run' : auto ? 'auto-apply' : 'pending',
-    skipped: 0, failed: 0, retries: 0, added: 0, written: 0, failures: [],
+    skipped: 0, failed: 0, retries: 0, added: 0, written: 0, failures: [], unverified_dates: [],
   }
   mkdirSync(logDir, { recursive: true })
   try {
@@ -174,6 +214,8 @@ export async function run(args, {
     const members = new Set(read(dir, 'vspo_members').map(m => m.id))
     const streams = read(dir, 'vspo_streams')
     const seen = validate(streams, members)
+    // A member has one first stream and one 3D reveal, so a later look-alike title is never a second one.
+    const once = new Set(streams.map(row => canonical(row.member_id) + ':' + row.type).filter(tag => tag.endsWith('debut')))
     const queue = auto || dry ? [] : read(dir, 'pending_streams')
     for (const item of queue) seen.add(key(item))
     const channels = read(dir, 'vspo_channels')
@@ -197,14 +239,20 @@ export async function run(args, {
           const item = { member_id, date, video_id, title }
           if (!validVideo(item)) throw Error('Invalid video metadata')
           const types = classify(title, { member_id, section })
-          if (backfill && types.length && await isShort(video_id, request, timeout)) continue
+            .filter(type => !seen.has(key({ ...item, type })) && !once.has(member_id + ':' + type))
+          if (!types.length || (backfill && await isShort(video_id, request, timeout))) continue
+          const start = await startOf(video_id, request, timeout, report)
+          if (start?.waiting) continue
+          if (start) item.date = start.date
           for (const type of types) {
             batch.push({ ...item, type })
           }
         }
-        for (const item of batch) {
-          if (seen.has(key(item))) continue
+        for (const item of batch.sort((a, b) => a.date.localeCompare(b.date))) {
+          const tag = item.member_id + ':' + item.type
+          if (seen.has(key(item)) || once.has(tag)) continue
           seen.add(key(item))
+          if (item.type.endsWith('debut')) once.add(tag)
           fresh.push(item)
         }
       } catch (error) {
@@ -241,5 +289,7 @@ export async function run(args, {
 if (import.meta.main) {
   const report = await run(process.argv.slice(2))
   console.log(report)
+  for (const { member_id, reason } of report.failures) console.log('::warning::' + member_id + ': ' + reason)
+  for (const { video_id, reason } of report.unverified_dates) console.log('::warning::Check the date of ' + video_id + ': ' + reason)
   if (report.failed && report.failed + report.skipped === report.channels) process.exitCode = 1
 }

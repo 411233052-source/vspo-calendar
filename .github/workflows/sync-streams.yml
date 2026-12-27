@@ -23,6 +23,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check classification rules before touching data
+        run: node --test scripts/sync-streams.test.mjs
       - run: node scripts/sync-streams.mjs --auto-apply
       - name: Verify static build
         shell: bash

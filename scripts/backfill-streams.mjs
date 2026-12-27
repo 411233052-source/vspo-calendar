@@ -1,5 +1,7 @@
 import { japanDay, run } from './sync-streams.mjs'
 
+const since = '2026-05-01'
+
 export async function uploads(id, get) {
   const headers = { 'X-Goog-Api-Key': process.env.YOUTUBE_API_KEY }
   async function list(resource, params) {
@@ -26,7 +28,7 @@ export async function uploads(id, get) {
       if (!contentDetails?.videoPublishedAt) continue // unavailable or private
       if (snippet.videoOwnerChannelId !== id) throw Error('Unexpected video owner')
       const date = japanDay(contentDetails.videoPublishedAt)
-      if (date > '2026-05-18') videos.push({ date, title: snippet.title, video_id: contentDetails.videoId })
+      if (date >= since) videos.push({ date, title: snippet.title, video_id: contentDetails.videoId })
     }
     pageToken = page.nextPageToken
   } while (pageToken)

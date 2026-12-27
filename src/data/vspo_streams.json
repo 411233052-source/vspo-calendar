@@ -49,6 +49,20 @@
     "title": "〖 #夜乃くろむ3周年 〗今日で初配信から3年経つらしいよ。の巻〖 ぶいすぽっ！ / 夜乃くろむ 〗"
   },
   {
+    "member_id": "chise",
+    "date": "2026-11-20",
+    "video_id": "-bpbkgcbWlE",
+    "title": "◤ #龍巻ちせ3D◢ ちょこまか動きます！！！！  ◤ぶいすぽっ！/ 龍巻ちせ ⁠◢",
+    "type": "3d_debut"
+  },
+  {
+    "member_id": "saine",
+    "date": "2026-11-20",
+    "video_id": "GVjhhSSSbLs",
+    "title": "【#銀城サイネ3D】おまたせ...！見ててくだサイネ。【ぶいすぽっ！/銀城サイネ 】",
+    "type": "3d_debut"
+  },
+  {
     "member_id": "eris",
     "type": "anniversary",
     "date": "2026-11-16",
@@ -336,6 +350,13 @@
     "title": "【#猫汰つな4周年】デビューしてから４年！！！お祝いください【ぶいすぽ / 猫汰つな】"
   },
   {
+    "member_id": "akari",
+    "date": "2026-06-22",
+    "video_id": "vTswyxJfBFQ",
+    "title": "ぶいすぽに入って３周年記念 こんばんわ",
+    "type": "anniversary"
+  },
+  {
     "member_id": "kuromu",
     "type": "birthday",
     "date": "2026-06-16",
@@ -355,6 +376,13 @@
     "date": "2026-05-18",
     "video_id": "Z8PSF1IOan4",
     "title": "【#神成きゅぴ誕生日記念ライブ】MAXIMUM⚡VOLTAGE【ぶいすぽっ！/神成きゅぴ】"
+  },
+  {
+    "member_id": "ren",
+    "date": "2026-05-05",
+    "video_id": "H9qs7P8Rghw",
+    "title": "【 #如月れん誕生祭2026】お誕生日おめでとう私【ぶいすぽ/如月れん】",
+    "type": "birthday"
   },
   {
     "member_id": "hinano",
@@ -1176,6 +1204,13 @@
     "title": "【#花芽すみれ新衣装2024】一目惚れしてこう【ぶいすぽっ！/花芽すみれ】"
   },
   {
+    "member_id": "kokage",
+    "date": "2024-10-01",
+    "video_id": "wjtA6SFw02k",
+    "title": "〖#紡木こかげ3D〗こかげんぬ、ちゃんと動けるのか？〖 ぶいすぽっ！ / 紡木こかげ 〗",
+    "type": "3d_debut"
+  },
+  {
     "member_id": "kuromu",
     "type": "3d_debut",
     "date": "2024-10-01",
@@ -1762,6 +1797,13 @@
     "date": "2023-06-09",
     "video_id": "aY61VTVuI84",
     "title": "【#花芽なずな3D】なずぴ、動いちゃうの…？【ぶいすぽ/花芽なずな】"
+  },
+  {
+    "member_id": "toto",
+    "date": "2023-06-09",
+    "video_id": "rNjXIw3-rBs",
+    "title": "【 #小雀とと3D】ついにあのこがらさんが3Dに！？【 ぶいすぽ / 小雀とと 】",
+    "type": "3d_debut"
   },
   {
     "member_id": "lisa",

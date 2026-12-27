@@ -87,8 +87,8 @@ function fixture(t) {
 test('auto-apply retries once, ignores pending, sorts and remains idempotent', async t => {
   const { dir, file, entry } = fixture(t)
   let calls = 0
-  const request = async () => ++calls === 1 ? new Response('', { status: 503 }) :
-    new Response('<feed>' + entry.repeat(2) + '</feed>')
+  const request = async url => url.includes('/watch?') ? new Response('', { status: 429 }) :
+    ++calls === 1 ? new Response('', { status: 503 }) : new Response('<feed>' + entry.repeat(2) + '</feed>')
   const result = await run(['--auto-apply'], { dir, request })
   assert.equal(calls, 2)
   assert.equal(result.retries, 1)
@@ -120,10 +120,11 @@ test('malformed XML, metadata, existing JSON and duplicate keys preserve origina
   }
 })
 
-test('backfill paginates metadata only and excludes cutoff day in JST', async t => {
+test('backfill paginates metadata only and starts on 2026-05-01 in JST', async t => {
   const { dir, id, file } = fixture(t)
   const bytes = readFileSync(file)
   const request = async (url, options) => {
+    if (url.includes('/watch?')) return new Response('')
     if (url.includes('/shorts/')) {
       assert.equal(options.method, 'HEAD')
       assert.equal(options.headers, undefined)
@@ -138,7 +139,7 @@ test('backfill paginates metadata only and excludes cutoff day in JST', async t 
     return Response.json({ nextPageToken: next ? undefined : 'second', items: [{
       snippet: { title: '3D Debut', videoOwnerChannelId: id },
       contentDetails: { videoId: next ? '12345678901' : 'ABCDEFGHIJK',
-        videoPublishedAt: next ? '2026-05-18T15:00:00Z' : '2026-05-18T14:59:59Z' },
+        videoPublishedAt: next ? '2026-04-30T15:00:00Z' : '2026-04-30T14:59:59Z' },
     }] })
   }
   const options = { dir, request, source: uploads }
@@ -158,6 +159,7 @@ test('auto-apply isolates persistent timeout and processes the next member', asy
   let attempts = 0
   const request = async (url, { signal }) => {
     if (url.endsWith(other)) return new Response('<feed>' + entry.replace(id, other) + '</feed>')
+    if (url.includes('/watch?')) return new Response('')
     attempts++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(resolve, 500)
@@ -178,7 +180,7 @@ test('reject clips, side events, group campaigns, games and third-party birthday
     '新衣装 #shorts', '新衣装 歌わせていただきました', '誕生日記念ライブで歌ってみた',
     'Key coverメドレー #空澄セナ6周年記念LIVE', 'Birthday postcard', 'Anniversary signing',
     '誕生日サイン会', '誕生日グッズ紹介', 'Birthday Merch 誕生日グッズ',
-    '#ぶいすぽ７周年 秋葉原で探せ', '７周年大感謝祭の七夕企画', 'ぶいすぽに入って３周年記念',
+    '#ぶいすぽ７周年 秋葉原で探せ', '７周年大感謝祭の七夕企画',
     '鳴潮２周年', 'DBD 周年イベ', 'ポケコロ１５周年', '風燕伝 1周年記念',
     'post anniversary chat', '雑談 新衣装お披露目ありがとうございました',
     '夜ふかし雑談 新衣装だしたよ', '深夜雑談 明日6周年3Dライブ',
@@ -224,4 +226,105 @@ test('RSS alternate link and upload metadata both exclude unmarked Shorts', asyn
   assert.equal(result.failed, 0)
   assert.equal(result.written, 0)
   assert.deepEqual(readFileSync(file), bytes)
+})
+
+test('scheduled streams wait and archived streams use the JST day they started', async t => {
+  const { dir, id, entry, old } = fixture(t)
+  const make = (video, views) => entry.replace('abcdefghijk', video).replace('</entry>',
+    '<media:group><media:community><media:statistics views="' + views + '"/></media:community></media:group></entry>')
+  const pages = {
+    waitingroom: '', // no views yet, so its watch page must never be requested
+    futurestart: '{"startTimestamp":"2999-01-01T11:00:00+00:00"}',
+    aftermidnig: '{"startTimestamp":"2026-05-18T14:59:00+00:00"}',
+    ratelimited: null,
+  }
+  const request = async url => {
+    if (url.endsWith(id)) return new Response('<feed>' + Object.keys(pages).map((video, i) => make(video, i)).join('') + '</feed>')
+    const video = url.slice(-11)
+    assert.notEqual(video, 'waitingroom')
+    return pages[video] === null ? new Response('', { status: 429 }) : new Response(pages[video])
+  }
+  const report = await run(['--auto-apply'], { dir, request })
+  assert.equal(report.failed, 0)
+  assert.deepEqual(report.unverified_dates, [{ video_id: 'ratelimited', reason: 'HTTP 429' }])
+  assert.deepEqual([...new Set(read(dir, 'vspo_streams').map(row => row.video_id + ' ' + row.date))], [
+    'ratelimited 2026-05-19', 'aftermidnig 2026-05-18', old.video_id + ' ' + old.date,
+  ])
+})
+
+test('real main events are recognised', () => {
+  for (const [member_id, title, expected] of [
+    ['saine', '【#銀城サイネ3D】おまたせ...！見ててくだサイネ。', ['3d_debut']],
+    ['chise', '◤ #龍巻ちせ3D◢ ちょこまか動きます！！！！', ['3d_debut']],
+    ['toto', '【 #小雀とと3D】ついにあのこがらさんが3Dに！？', ['3d_debut']],
+    ['kokage', '〖#紡木こかげ3D〗こかげんぬ、ちゃんと動けるのか？', ['3d_debut']],
+    ['kuromu', '〖＃夜乃くろむ３Ｄ 〗これがOTONAの魅力', ['3d_debut']],
+    ['ren', '【 #如月れん誕生祭2026】お誕生日おめでとう私', ['birthday']],
+    ['riko', '🎉 BDAY TIME!!! 🎂 #RikoBday2026', ['birthday']],
+    ['uruha', 'ついに！初代リメイク衣装きたぞ～～', ['new_outfit']],
+    ['toto', '【 #小雀ととリニューアル衣装 】おっと今回の衣装は…？！', ['new_outfit']],
+    ['remia', '【4.0 #RemiaNewOutfit】 Your lady has arrived', ['new_outfit']],
+    ['akari', 'ぶいすぽに入って３周年記念 こんばんわ', ['anniversary']],
+    ['hanabi', '【#蝶屋はなび生誕祭2026 】誕生日だ！グッズ紹介あります', ['birthday']],
+    ['kokage', '【#紡木こかげ2周年】デビューから2年経ったらしい・・・※グッズ紹介もあるよ', ['anniversary']],
+    ['saine', '【#銀城サイネ生誕祭2026】デビューしてはじめての誕生日です！', ['birthday']],
+    ['juno', '【DEBUT STREAM】JUNO.EXE', ['debut']],
+    ['juno', '【3D REVEAL】finally', ['3d_debut']],
+    ['narin', '3D化！', ['3d_debut']],
+    ['narin', '【HAPPY BIRTHDAY TO ME】', ['birthday']],
+    ['eris', '【BIRTHDAY KARAOKE】', ['birthday']],
+    ['juno', '【ONE YEAR ANNIVERSARY】', ['anniversary']],
+    ['tsuna', '【#猫汰つな誕生日】このあとメン限あり', ['birthday']],
+    ['tsuna', '【生誕ライブ】#猫汰つな生誕2027', ['birthday']],
+  ]) assert.deepEqual(classify(title, { member_id }), expected, title)
+})
+
+test('look-alikes seen in the December 2026 rescan stay out', () => {
+  for (const [member_id, title] of [
+    ['kuromu', '空色デイズ / covered by 夜乃くろむ【 #夜乃くろむ3D 】'],
+    ['kokage', '【3Dお披露目切り抜き】ここがロドスだ、ここで跳べ！ ／ 紡木こかげ【Cover】'],
+    ['kokage', '【Vampire Survivors】3Dお披露目が決まったよ'],
+    ['kokage', '〖雑談〗3Dお披露目どうだったーーー？！'],
+    ['saine', '【3Dおつかれさま】色々ふり返ったり'],
+    ['chise', '◤ 雑談 ◢  3Dの振り返りとか色々話そう～'],
+    ['ema', '【おうち３D】ついにか！！！'],
+    ['ren', '【雑談】衣装がリニューアルして帰ってきたぞ【ぶいすぽ/如月れん】'],
+    ['nazuna', '【リメイク衣装あります】少し合間ができたので雑談でも【ぶいすぽ/花芽なずな】'],
+    ['beni', '【#ぶいすぽスポーツテスト】第一回✨3Dスポーツテスト！'],
+    ['riko', '【AMONG US 3D】JP×EN #WachaAmongUs!!!'],
+    ['ema', 'メン限開設5周年 壁紙配布中！'],
+    ['ema', '5周年記念グッズ発売中！★受注生産10/2まで！★'],
+    ['eris', '【歌枠 / KARAOKE】 happy 6 months anniversary !!!'],
+    ['jira', '【2ND ANNIVERSARY】POSTCARD SIGNING WAHOOOO'],
+    ['arya', '【PEAK】VSPO 1ST ANNIVERSARY COLLAB !'],
+    ['hanabi', '【前夜祭雑談】　誕生日前夜祭させてください！！！！！！'],
+    ['kokage', '【Puzzle Together】誕生日イラストで1000ピース#1'],
+    ['remia', "【PARTY ANIMALS】  Celebrating Ryoji's Birthday!!"],
+    ['nazuna', '【#花芽すみれ生誕祭2026】お祝いに来たよ'],
+    ['juno', '【DEBUT 2.0】lets get to know eachother !'],
+    ['jira', '【DEBUT WATCHALONG】 BARK BARK ARF AWOOO'],
+    ['sumire', '【ゼルダの伝説 時のオカリナ リメイク】はじめてゼルダするだ'],
+    ['nazuna', '【50万人記念配信】私の好きなFPS全部勝つまで終わりません'],
+    ['juno', '3Dお披露目決定！！'],
+    ['juno', '【#梅園ジュノ3D化】決定しました'],
+    ['nazuna', '【新年初配信】あけおめ！'],
+    ['qpi', '【 今年初配信 】'],
+    ['mimi', '新衣装お披露目まであと3日'],
+    ['mimi', '【PUBG】もうすぐ誕生日'],
+    ['mimi', '【ウマ娘】6周年！！'],
+    ['mimi', '【スト6】新衣装きた！！'],
+    ['mimi', 'ぶいすぽが8周年らしい'],
+    ['mimi', '6周年ありがとうございました！スパチャ読み'],
+  ]) assert.deepEqual(classify(title, { member_id }), [], title)
+})
+
+test('a member never gets a second first stream or 3D reveal', async t => {
+  const { dir, id, entry, old } = fixture(t)
+  save(dir, 'vspo_streams', [{ ...old, type: '3d_debut' }])
+  const make = (video, day) => entry.replace('abcdefghijk', video).replace('2026-05-18', day)
+    .replace(/<title>.*<\/title>/, '<title>#小森めと3D 初配信</title>')
+  const request = async url => new Response(url.endsWith(id) ? '<feed>' +
+    make('laterstream', '2026-05-20') + make('ABCDEFGHIJK', '2026-05-18') + '</feed>' : '')
+  await run(['--auto-apply'], { dir, request })
+  assert.deepEqual(read(dir, 'vspo_streams').map(key), ['met:debut:ABCDEFGHIJK', 'met:3d_debut:abcdefghijk'])
 })
