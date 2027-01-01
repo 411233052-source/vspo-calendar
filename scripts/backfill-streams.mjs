@@ -1,15 +1,9 @@
-import { japanDay, run } from './sync-streams.mjs'
+import { exitCode, japanDay, list as query, run } from './sync-streams.mjs'
 
 const since = '2026-05-01'
 
 export async function uploads(id, get) {
-  const headers = { 'X-Goog-Api-Key': process.env.YOUTUBE_API_KEY }
-  async function list(resource, params) {
-    const url = 'https://www.googleapis.com/youtube/v3/' + resource + '?' + new URLSearchParams(params)
-    const page = JSON.parse(await get(url, headers))
-    if (!Array.isArray(page.items)) throw Error('Missing YouTube items')
-    return page
-  }
+  const list = (resource, params) => query(get, process.env.YOUTUBE_API_KEY?.trim(), resource, params)
   const channel = await list('channels', { part: 'contentDetails', id })
   const playlistId = channel.items[0]?.contentDetails?.relatedPlaylists?.uploads
   if (!playlistId) throw Error('Missing uploads playlist')
@@ -36,6 +30,8 @@ export async function uploads(id, get) {
 }
 
 if (import.meta.main) {
-  if (!process.env.YOUTUBE_API_KEY) throw Error('Set YOUTUBE_API_KEY in the current shell for metadata backfill')
-  console.log(await run(process.argv.slice(2), { source: uploads }))
+  if (!process.env.YOUTUBE_API_KEY?.trim()) throw Error('Set YOUTUBE_API_KEY in the current shell for metadata backfill')
+  const report = await run(process.argv.slice(2), { source: uploads })
+  console.log(report)
+  process.exitCode = exitCode(report)
 }

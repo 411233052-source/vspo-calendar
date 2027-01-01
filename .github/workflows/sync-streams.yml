@@ -16,16 +16,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check classification rules before touching data
         run: node --test scripts/sync-streams.test.mjs
-      - run: node scripts/sync-streams.mjs --auto-apply
+      - name: Sync from RSS, or the YouTube Data API when RSS is limited
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: node scripts/sync-streams.mjs --auto-apply
       - name: Verify static build
         shell: bash
         run: |
@@ -43,7 +46,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Update VSPO streams" -- src/data/vspo_streams.json
           git push origin HEAD:main
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: stream-sync-logs

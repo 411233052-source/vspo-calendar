@@ -191,33 +191,115 @@ async function startOf(id, request, timeout, report) {
   }
 }
 
-async function download(request, url, timeout, stats, headers) {
+// YouTube limits shared datacentre addresses, so stay slow and back off: about 1, 2, then 4 seconds.
+const limits = { concurrency: 2, interval: 500, retries: 3, backoff: 1000 }
+
+async function download(request, url, timeout, stats, headers, { retries, backoff }) {
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await request(url, { signal: AbortSignal.timeout(timeout), headers })
       if (response.ok) return await response.text()
-      const error = Error('HTTP ' + response.status)
+      // Data API errors name their cause, such as quotaExceeded.
+      const reason = headers && (await response.json().catch(() => {}))?.error?.errors?.[0]?.reason
+      const error = Error('HTTP ' + response.status + (reason ? ' ' + reason : ''))
+      error.status = response.status
       error.permanent = ![408, 429].includes(response.status) && response.status < 500
       throw error
     } catch (error) {
-      if (attempt || error.permanent) throw error
+      if (attempt >= retries || error.permanent) throw error
       stats.retries++
-      await pause(300)
+      await pause(backoff * 2 ** attempt * (1 + Math.random() / 4))
     }
   }
 }
 
+// Space out the starts of requests to youtube.com across all workers. The Data API has a quota instead.
+function paced(request, interval) {
+  let next = 0
+  return async (url, options) => {
+    if (url.startsWith('https://www.youtube.com/')) {
+      const wait = next - Date.now()
+      next = Math.max(next, Date.now()) + interval
+      if (wait > 0) await pause(wait)
+    }
+    return request(url, options)
+  }
+}
+
+async function pool(items, size, work) {
+  const results = []
+  let next = 0
+  await Promise.all(Array.from({ length: size }, async () => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await work(items[i])
+    }
+  }))
+  return results
+}
+
+// The key travels in a header, so it never appears in a URL or a log.
+export async function list(get, apiKey, resource, params) {
+  const url = 'https://www.googleapis.com/youtube/v3/' + resource + '?' + new URLSearchParams(params)
+  const page = JSON.parse(await get(url, { 'X-Goog-Api-Key': apiKey }))
+  if (!Array.isArray(page.items)) throw Error('Missing YouTube items')
+  return page
+}
+
+function secondsOf(duration = '') {
+  const [, d = 0, h = 0, m = 0, s = 0] = duration.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/) ?? []
+  return d * 86400 + h * 3600 + m * 60 + Number(s)
+}
+
+// Fallback for a channel whose feed is limited. Costs two quota units. It carries the live status and start
+// time, so nothing else is read from youtube.com. Reads 50 uploads because a waiting room can be older than
+// the 15 entries of a feed, but ignores streams older than a month, which backfill-streams.mjs covers.
+const recent = 30 * 86400_000
+async function api(id, get, apiKey) {
+  const uploads = await list(get, apiKey, 'playlistItems', {
+    part: 'contentDetails', playlistId: 'UU' + id.slice(2), maxResults: 50, fields: 'items(contentDetails(videoId))',
+  })
+  const ids = uploads.items.map(item => item.contentDetails.videoId)
+  if (!ids.length) return []
+  const { items } = await list(get, apiKey, 'videos', {
+    part: 'snippet,contentDetails,liveStreamingDetails', id: ids.join(','),
+    fields: 'items(id,snippet(title,channelId,publishedAt,liveBroadcastContent),contentDetails(duration),' +
+      'liveStreamingDetails(actualStartTime,scheduledStartTime))',
+  })
+  if (!items.length) throw Error('No video details')
+  return items.map(({ id: video_id, snippet, contentDetails, liveStreamingDetails: live = {} }) => {
+    if (snippet.channelId !== id) throw Error('Unexpected video owner')
+    const start = live.actualStartTime ?? live.scheduledStartTime ?? snippet.publishedAt
+    const date = japanDay(start)
+    const seconds = secondsOf(contentDetails?.duration) // 0 while live or scheduled
+    const age = Date.now() - Date.parse(start)
+    return {
+      video_id, title: snippet.title, date, details: {
+        live_status: snippet.liveBroadcastContent, scheduled_start_time: live.scheduledStartTime ?? null,
+        // The ten minute rule of startOf also drops Shorts, which last three minutes at most.
+        skip: snippet.liveBroadcastContent === 'upcoming' || age < 0 || age > recent || (seconds > 0 && seconds < 600),
+      },
+    }
+  })
+}
+
 export async function run(args, {
-  dir = dataDir, request = fetch, timeout = 10000, source = rss,
+  dir = dataDir, request: send = fetch, timeout = 10000, source = rss,
+  apiKey = process.env.YOUTUBE_API_KEY, pacing = {},
   logDir = dir === dataDir ? resolve(dataDir, '../../logs') : resolve(dir, 'logs'),
 } = {}) {
   const backfill = source !== rss
+  const limit = { ...limits, ...pacing }
+  const request = paced(send, limit.interval)
+  apiKey = apiKey?.trim()
+  const hide = text => apiKey ? text.replaceAll(apiKey, '***') : text
   const auto = args.includes('--auto-apply')
   const dry = args.includes('--dry-run') || (backfill && !auto)
   const report = {
     started_at: new Date().toISOString(), source: backfill ? 'backfill' : 'rss',
     mode: dry ? 'dry-run' : auto ? 'auto-apply' : 'pending',
-    skipped: 0, failed: 0, retries: 0, added: 0, written: 0, failures: [], unverified_dates: [],
+    skipped: 0, failed: 0, rss: 0, api_fallback: 0, retries: 0, added: 0, written: 0,
+    failures: [], unverified_dates: [], channel_sources: [], api_matches: [],
   }
   mkdirSync(logDir, { recursive: true })
   try {
@@ -235,42 +317,68 @@ export async function run(args, {
     report.channels = channels.length
     report.before = streams.length
     const fresh = []
-    const get = (url, headers) => download(request, url, timeout, report, headers)
-    for (const { member_id: raw, youtube_channel_id: id } of channels) {
-      if (!id) {
-        report.skipped++
-        continue
+    const get = (url, headers) => download(request, url, timeout, report, headers, limit)
+    // Returns the channel's videos and the path that delivered them.
+    async function load(id) {
+      if (backfill) return { via: 'backfill', videos: await source(id, get) }
+      try {
+        return { via: 'rss', videos: await source(id, get) }
+      } catch (error) {
+        if (![429, 503].includes(error.status)) throw error
+        const rss_error = 'RSS ' + error.message
+        if (!apiKey) throw Error(rss_error + '; no API fallback, YOUTUBE_API_KEY is not set')
+        try {
+          return { via: 'api_fallback', rss_error, videos: await api(id, get, apiKey) }
+        } catch (cause) {
+          throw Error(rss_error + '; API ' + cause.message)
+        }
       }
+    }
+    // Only reads shared state. Everything is merged below, in roster order.
+    const loaded = await pool(channels, limit.concurrency, async ({ member_id: raw, youtube_channel_id: id }) => {
+      if (!id) return { via: 'skipped' }
       try {
         const member_id = canonical(raw)
         if (!members.has(member_id) || !/^UC[\w-]{22}$/.test(id) ||
             channels.filter(c => c.youtube_channel_id === id).length !== 1) throw Error('Invalid mapping')
-        const videos = await source(id, get)
+        const { videos, ...origin } = await load(id)
         // Stage a complete channel before accepting any of its entries.
         const batch = []
-        for (const { video_id, title, date, section } of videos) {
+        const matches = []
+        for (const { video_id, title, date, section, details } of videos) {
           const item = { member_id, date, video_id, title }
           if (!validVideo(item)) throw Error('Invalid video metadata')
           const types = classify(title, { member_id, section })
             .filter(type => !seen.has(key({ ...item, type })) && !once.has(member_id + ':' + type))
           if (!types.length || (backfill && await isShort(video_id, request, timeout))) continue
-          const start = await startOf(video_id, request, timeout, report)
+          if (details) {
+            const { skip, ...status } = details
+            matches.push({ member_id, video_id, types, title, date, ...status, accepted: !skip })
+          }
+          const start = details ?? await startOf(video_id, request, timeout, report)
           if (start?.skip) continue
           if (start?.date) item.date = start.date
           for (const type of types) {
             batch.push({ ...item, type })
           }
         }
-        for (const item of batch.sort((a, b) => a.date.localeCompare(b.date))) {
-          const tag = item.member_id + ':' + item.type
-          if (seen.has(key(item)) || once.has(tag)) continue
-          seen.add(key(item))
-          if (item.type.endsWith('debut')) once.add(tag)
-          fresh.push(item)
-        }
+        return { ...origin, matches, batch: batch.sort((a, b) => a.date.localeCompare(b.date)) }
       } catch (error) {
-        report.failed++
-        report.failures.push({ member_id: raw, youtube_channel_id: id, reason: error.message })
+        return { via: 'failed', reason: hide(error.message) }
+      }
+    })
+    for (const [i, { via, rss_error, reason, batch = [], matches = [] }] of loaded.entries()) {
+      const { member_id: raw, youtube_channel_id: id } = channels[i]
+      if (via in report) report[via]++
+      report.channel_sources.push({ member_id: raw, source: via, ...(rss_error && { rss_error }) })
+      if (via === 'failed') report.failures.push({ member_id: raw, youtube_channel_id: id, reason })
+      report.api_matches.push(...matches)
+      for (const item of batch) {
+        const tag = item.member_id + ':' + item.type
+        if (seen.has(key(item)) || once.has(tag)) continue
+        seen.add(key(item))
+        if (item.type.endsWith('debut')) once.add(tag)
+        fresh.push(item)
       }
     }
     report.added = fresh.length
@@ -299,10 +407,19 @@ export async function run(args, {
   }
 }
 
+// Fails only when no channel could be read by any path, in which case nothing was written either.
+export function exitCode({ failed, skipped, channels }) {
+  return failed && failed + skipped === channels ? 1 : 0
+}
+
 if (import.meta.main) {
   const report = await run(process.argv.slice(2))
-  console.log(report)
+  console.dir(report, { maxArrayLength: null, depth: null })
+  // GitHub shows ten warnings per step at most, so lead with the totals.
+  const level = report.failed ? '::warning::' : '::notice::'
+  console.log(level + 'Channels: ' + report.rss + ' rss, ' + report.api_fallback + ' api_fallback, ' +
+    report.failed + ' failed, ' + report.skipped + ' skipped')
   for (const { member_id, reason } of report.failures) console.log('::warning::' + member_id + ': ' + reason)
   for (const { video_id, reason } of report.unverified_dates) console.log('::warning::Check the date of ' + video_id + ': ' + reason)
-  if (report.failed && report.failed + report.skipped === report.channels) process.exitCode = 1
+  process.exitCode = exitCode(report)
 }

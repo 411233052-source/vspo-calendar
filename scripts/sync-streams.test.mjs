@@ -3,10 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { classify, run } from './sync-streams.mjs'
+import { classify, exitCode, run as sync } from './sync-streams.mjs'
 import { uploads } from './backfill-streams.mjs'
 import { review } from './approve-pending.mjs'
 import { key, read, save } from './stream-data.mjs'
+
+// No waiting, and never the real key of the machine that runs the tests.
+const quick = { interval: 0, backoff: 0 }
+const run = (args, options) => sync(args, { apiKey: '', pacing: quick, ...options })
 
 test('keyword variants and independent tags', () => {
   for (const [type, titles] of Object.entries({
@@ -45,7 +49,7 @@ test('isolated Atom sync, timeout, deduplication, review and retry', async t => 
     return new Response('<feed xmlns:yt="urn:youtube">' + entry.replace('<entry>', '<entry><yt:channelId>' + url.slice(-24) + '</yt:channelId>').repeat(2) + '</feed>')
   }
   const result = await run([], { dir, request, timeout: 20 })
-  assert.deepEqual([result.skipped, result.failed, result.added, result.retries], [1, 3, 2, 2])
+  assert.deepEqual([result.skipped, result.failed, result.added, result.retries], [1, 3, 2, 6])
   assert.equal((await run([], { dir, request, timeout: 20 })).added, 0)
   const queue = read(dir, 'pending_streams')
   assert.equal(queue.length, 3)
@@ -84,7 +88,7 @@ function fixture(t) {
   return { dir, id, old, file, entry }
 }
 
-test('auto-apply retries once, ignores pending, sorts and remains idempotent', async t => {
+test('auto-apply retries, ignores pending, sorts and remains idempotent', async t => {
   const { dir, file, entry } = fixture(t)
   let calls = 0
   const request = async url => url.includes('/watch?') ? new Response('', { status: 429 }) :
@@ -167,9 +171,9 @@ test('auto-apply isolates persistent timeout and processes the next member', asy
     })
   }
   const report = await run(['--auto-apply'], { dir, request, timeout: 20 })
-  assert.equal(attempts, 2)
+  assert.equal(attempts, 4)
   assert.equal(report.failed, 1)
-  assert.equal(report.retries, 1)
+  assert.equal(report.retries, 3)
   assert.equal(report.written, 3)
   assert.match(report.failures[0].reason, /timeout/i)
   assert.equal(read(dir, 'vspo_streams')[0].member_id, 'yuuhi')
@@ -368,4 +372,139 @@ test('a member never gets a second first stream or 3D reveal', async t => {
     make('laterstream', '2026-05-20') + make('ABCDEFGHIJK', '2026-05-18') + '</feed>' : '')
   await run(['--auto-apply'], { dir, request })
   assert.deepEqual(read(dir, 'vspo_streams').map(key), ['met:debut:ABCDEFGHIJK', 'met:3d_debut:abcdefghijk'])
+})
+
+// A Data API double for one channel. Each video is [id, title, details].
+function dataApi(id, videos, calls = []) {
+  return async (url, { headers }) => {
+    const { hostname, pathname, searchParams } = new URL(url)
+    assert.equal(hostname, 'www.googleapis.com')
+    assert.equal(headers['X-Goog-Api-Key'], 'test-key')
+    assert(!url.includes('test-key'))
+    calls.push(pathname.split('/').at(-1))
+    if (pathname.endsWith('/playlistItems')) {
+      assert.equal(searchParams.get('playlistId'), 'UU' + id.slice(2))
+      return Response.json({ items: videos.map(([videoId]) => ({ contentDetails: { videoId } })) })
+    }
+    const ids = searchParams.get('id').split(',')
+    assert(pathname.endsWith('/videos') && ids.length <= 50)
+    return Response.json({ items: videos.filter(([video]) => ids.includes(video)).map(([video, title, more = {}]) => ({
+      id: video,
+      snippet: { title, channelId: more.owner ?? id, publishedAt: daysAgo(1), liveBroadcastContent: more.status ?? 'none' },
+      contentDetails: { duration: more.duration ?? 'PT2H3M4S' },
+      ...(more.live && { liveStreamingDetails: more.live }),
+    })) })
+  }
+}
+const daysAgo = days => new Date(Date.now() - days * 86400_000).toISOString()
+
+for (const status of [503, 429]) test('RSS HTTP ' + status + ' switches that channel to the Data API', async t => {
+  const { dir, id, entry, file } = fixture(t)
+  const other = 'UC' + 'y'.repeat(22)
+  save(dir, 'vspo_channels', [
+    { member_id: 'meto', youtube_channel_id: id },
+    { member_id: 'yuhi', youtube_channel_id: other },
+  ])
+  const late = daysAgo(3).slice(0, 10) + 'T14:59:00Z' // 23:59 JST, published the next day
+  const scheduled = daysAgo(-5)
+  const calls = []
+  const api = dataApi(id, [
+    ['abcdefghijk', 'Birthday 新衣裝', { live: { actualStartTime: late, scheduledStartTime: late } }], // birthday is known
+    ['livestream1', '【3周年】', { status: 'live', duration: 'P0D', live: { actualStartTime: daysAgo(0) } }],
+    ['waitingroom', '【誕生日】', { status: 'upcoming', duration: 'P0D', live: { scheduledStartTime: scheduled } }],
+    ['shortupload', '【新衣装】', { duration: 'PT59S' }],
+    ['ancientone1', '【新衣装】', { live: { actualStartTime: daysAgo(90) } }],
+    ['justchattin', '雑談'],
+  ], calls)
+  let feeds = 0
+  const request = async (url, options) => {
+    if (url.startsWith('https://www.googleapis.com/')) return api(url, options)
+    if (url.endsWith(id)) { feeds++; return new Response('', { status }) }
+    if (url.endsWith(other)) return new Response('<feed>' + entry.replace(id, other) + '</feed>')
+    assert(url.endsWith('/watch?v=abcdefghijk')) // only for the RSS channel
+    return new Response('')
+  }
+  const options = { dir, request, apiKey: ' test-key\n' }
+  const report = await run(['--auto-apply'], options)
+  assert.equal(feeds, 4)
+  assert.deepEqual(calls, ['playlistItems', 'videos'])
+  assert.deepEqual([report.rss, report.api_fallback, report.failed, exitCode(report)], [1, 1, 0, 0])
+  assert.deepEqual(report.channel_sources, [
+    { member_id: 'meto', source: 'api_fallback', rss_error: 'RSS HTTP ' + status },
+    { member_id: 'yuhi', source: 'rss' },
+  ])
+  const rows = read(dir, 'vspo_streams')
+  assert.deepEqual(rows.filter(row => row.member_id === 'met').map(key).sort(),
+    ['met:anniversary:livestream1', 'met:new_outfit:abcdefghijk'])
+  const added = rows.find(row => key(row) === 'met:new_outfit:abcdefghijk')
+  assert.equal(added.date, late.slice(0, 10))
+  assert.deepEqual(Object.keys(added).sort(), ['date', 'member_id', 'title', 'type', 'video_id'])
+  const match = video => report.api_matches.find(row => row.video_id === video)
+  assert.deepEqual([match('waitingroom').live_status, match('waitingroom').scheduled_start_time, match('waitingroom').accepted],
+    ['upcoming', scheduled, false])
+  assert.equal(match('livestream1').live_status, 'live')
+  const bytes = readFileSync(file)
+  assert.equal((await run(['--auto-apply'], options)).written, 0)
+  assert.deepEqual(readFileSync(file), bytes)
+})
+
+test('without a key, or with both paths failing, the run fails and the file is untouched', async t => {
+  const { dir, id, file } = fixture(t)
+  const bytes = readFileSync(file)
+  const refused = Response.json({ error: { errors: [{ reason: 'quotaExceeded' }] } }, { status: 403 })
+  for (const [apiKey, answer, reason] of [
+    ['', () => assert.fail('no key, no API call'), 'RSS HTTP 503; no API fallback, YOUTUBE_API_KEY is not set'],
+    ['test-key', () => refused.clone(), 'RSS HTTP 503; API HTTP 403 quotaExceeded'],
+    ['test-key', () => { throw Error('bad header test-key') }, 'RSS HTTP 503; API bad header ***'],
+    ['test-key', dataApi(id, [['abcdefghijk', '【新衣装】', { owner: 'UCother' }]]), 'RSS HTTP 503; API Unexpected video owner'],
+  ]) {
+    const request = async (url, options) => url.startsWith('https://www.googleapis.com/') ?
+      answer(url, options) : new Response('', { status: 503 })
+    const report = await run(['--auto-apply'], { dir, request, apiKey })
+    assert.equal(report.failures[0].reason, reason)
+    assert.equal(report.channel_sources[0].source, 'failed')
+    assert.equal(exitCode(report), 1)
+    assert.deepEqual(readFileSync(file), bytes)
+    assert(!readFileSync(join(dir, 'logs/sync-report.json'), 'utf8').includes('test-key'))
+  }
+})
+
+test('errors other than 429 and 503 never spend API quota', async t => {
+  const { dir } = fixture(t)
+  const request = async url => {
+    assert(url.startsWith('https://www.youtube.com/feeds/'))
+    return new Response('', { status: 404 })
+  }
+  const report = await run(['--auto-apply'], { dir, request, apiKey: 'test-key' })
+  assert.deepEqual([report.failures[0].reason, report.retries], ['HTTP 404', 0])
+})
+
+test('feeds run at most two at a time, spaced out, with growing retry waits', async t => {
+  const { dir } = fixture(t)
+  const ids = [...'abcdef'].map(x => 'UC' + x.repeat(22))
+  save(dir, 'vspo_channels', ids.map(id => ({ member_id: 'met', youtube_channel_id: id })))
+  let active = 0, peak = 0
+  const starts = []
+  const request = async () => {
+    starts.push(performance.now())
+    peak = Math.max(peak, ++active)
+    await new Promise(resolve => setTimeout(resolve, 70))
+    active--
+    return new Response('<feed/>')
+  }
+  const report = await run(['--auto-apply'], { dir, request, pacing: { interval: 30, backoff: 0 } })
+  assert.equal(report.rss, 6)
+  assert.equal(peak, 2)
+  // Timers may fire a few milliseconds early.
+  for (let i = 1; i < starts.length; i++) assert(starts[i] - starts[i - 1] >= 20, 'gap ' + i)
+
+  save(dir, 'vspo_channels', [{ member_id: 'met', youtube_channel_id: ids[0] }])
+  const tries = []
+  await run(['--auto-apply'], { dir, pacing: { interval: 0, backoff: 40 }, request: async () => {
+    tries.push(performance.now())
+    return new Response('', { status: 503 })
+  } })
+  const waits = tries.slice(1).map((time, i) => time - tries[i])
+  assert.equal(waits.length, 3)
+  waits.forEach((wait, i) => assert(wait >= 40 * 2 ** i - 5, 'wait ' + i))
 })
